@@ -1,0 +1,33 @@
+# 严禁提交外部私有或未授权测试工程
+testpcb/
+*.eprj2
+!examples/**/*.eprj2
+
+# 运行临时副本与缓存
+_runs/
+.tmp/
+tmp/
+*.tmp
+*.log
+
+# Python 编译与测试产物
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境与编辑器目录
+.venv/
+venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
