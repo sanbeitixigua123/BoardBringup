@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -22,6 +23,7 @@ from boardbringup.eda.lceda_cli import (
 from boardbringup.eda.ports import EditorSession
 from boardbringup.ir.models import BoardSelector, CircuitIR, RawBoard
 from boardbringup.ir.normalize import normalize_raw_board
+from boardbringup.llm.client import OpenAICompatibleLLMClient
 from boardbringup.workbench import write_workbench_html
 
 
@@ -260,6 +262,14 @@ def _add_bringup_arguments(parser: argparse.ArgumentParser, *, export: bool = Fa
     parser.add_argument("--completed-stage", action="append", metavar="STAGE")
     parser.add_argument("--out", type=Path, required=export, metavar="PATH")
     parser.add_argument("--json", action="store_true", help="Print structured JSON")
+    parser.add_argument("--llm-base-url", default=None,
+                        help="API base URL (defaults to BOARDBRINGUP_LLM_BASE_URL if set)")
+    parser.add_argument("--llm-model", default=None,
+                        help="Model name (defaults to BOARDBRINGUP_LLM_MODEL if set)")
+    parser.add_argument("--llm-api-key-env", default="BOARDBRINGUP_LLM_API_KEY", metavar="NAME",
+                        help="Environment variable holding the API key (default: %(default)s)")
+    parser.add_argument("--llm-timeout", type=float, default=15.0, metavar="SECONDS",
+                        help="LLM request timeout in seconds (default: %(default)s)")
     if export:
         parser.add_argument("--dft-plan", type=Path, metavar="PATH")
 
@@ -267,6 +277,11 @@ def _add_bringup_arguments(parser: argparse.ArgumentParser, *, export: bool = Fa
 def _diagnosis_summary(state: BringupState) -> str:
     gate = "SAFE TO ENERGIZE" if state.power_safe_to_energize else "POWER-OFF ONLY"
     recommendation = state.recommended_option
+    recommended = "No eligible measurement"
+    if recommendation is not None:
+        recommended = f"{recommendation.label} ({recommendation.option_id})"
+        if recommendation.source == "llm_grounded":
+            recommended += " [source: llm_grounded]"
     status_order = {"confirmed": 0, "suspect": 1, "candidate": 2, "ruled_out": 3}
     domains = sorted(state.fault_domains, key=lambda item: (status_order[item.status], -item.score, item.domain_id))
     return "\n".join([
@@ -275,13 +290,25 @@ def _diagnosis_summary(state: BringupState) -> str:
         f"Completed stages: {', '.join(state.completed_stages) or 'None'}",
         "Top fault domains:" if domains else "Fault domains: None",
         *(f"  {item.label}: {item.status} ({item.score:.2f})" for item in domains[:5]),
-        f"Recommended: {recommendation.label} ({recommendation.option_id})"
-        if recommendation is not None else "Recommended: No eligible measurement",
+        f"Recommended: {recommended}",
         *(f"Warning: {warning}" for warning in state.warnings),
     ])
 
 
 def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
+    base_url = options.llm_base_url or os.environ.get("BOARDBRINGUP_LLM_BASE_URL")
+    model = options.llm_model or os.environ.get("BOARDBRINGUP_LLM_MODEL")
+    llm_client = None
+    if base_url and model:
+        llm_client = OpenAICompatibleLLMClient(
+            base_url=base_url,
+            model=model,
+            api_key=os.environ.get(options.llm_api_key_env) or None,
+            timeout=options.llm_timeout,
+        )
+    elif base_url or model:
+        raise ValueError("Both --llm-base-url and --llm-model must be configured together")
+
     selector = BoardSelector(board_name=options.board, pcb_uuid=options.pcb_uuid)
     input_path = options.project_or_ir.expanduser()
     source = input_path.resolve(strict=True)
@@ -307,8 +334,10 @@ def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
                         if observations_path is not None else ())
     except YAMLError as error:
         raise ValueError(f"Invalid bring-up specification or observations: {error}") from error
-    state = diagnose_board(ir, spec=spec, observations=observations,
-                           completed_stages=tuple(options.completed_stage or ()))
+    state = diagnose_board(
+        ir, spec=spec, observations=observations,
+        completed_stages=tuple(options.completed_stage or ()), llm_client=llm_client,
+    )
     if export:
         if output is None:
             raise ValueError("workbench export requires --out")

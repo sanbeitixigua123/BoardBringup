@@ -14,6 +14,7 @@ _SCRIPT = r'''"use strict";
   };
   const join = items => items.join(", ") || "-";
   const svg = $("board-svg"), inspector = $("inspector");
+  const sy = y => -y;
   const groups = new Map();
   const bounds = [Infinity, Infinity, -Infinity, -Infinity];
   let selection;
@@ -37,7 +38,7 @@ _SCRIPT = r'''"use strict";
     visible();
     groups.set(layer, group);
   }
-  function hit(el, title, detail) {
+  function hit(el, title, detail, netName) {
     el.classList.add("hit");
     el.setAttribute("tabindex", "0");
     el.setAttribute("role", "button");
@@ -52,6 +53,14 @@ _SCRIPT = r'''"use strict";
       for (const [key, value] of Object.entries(detail)) {
         node("dt", key, list); node("dd", value ?? "-", list);
       }
+      if (!netName) return;
+      const matchingOptions = [...optionIndex.values()].filter(option => option.net_names.includes(netName));
+      const allowedMatch = safe ? undefined : matchingOptions.find(option => !option.requires_power);
+      const match = allowedMatch ?? matchingOptions[0];
+      if (match) {
+        menu.value = match.option_id;
+        menu.dispatchEvent(new Event("change"));
+      }
     };
     el.addEventListener("click", select);
     el.addEventListener("keydown", event => {
@@ -65,15 +74,16 @@ _SCRIPT = r'''"use strict";
       [box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]],
     ];
     if (!points) continue;
-    for (const [x, y] of points) extend(x, y);
-    shape("polygon", {class: "project-outline", points: points.map(pair => pair.join(",")).join(" ")},
+    const svgPoints = points.map(([x, y]) => [x, sy(y)]);
+    for (const [x, y] of svgPoints) extend(x, y);
+    shape("polygon", {class: "project-outline", points: svgPoints.map(pair => pair.join(",")).join(" ")},
       groups.get("BoardOutline"));
   }
   function track(item, group) {
     if (!group) return;
     const [x1, y1] = item.start, [x2, y2] = item.end;
-    extend(x1, y1, item.width / 2); extend(x2, y2, item.width / 2);
-    shape("line", {class: "track", x1, y1, x2, y2, "stroke-width": item.width}, group);
+    extend(x1, sy(y1), item.width / 2); extend(x2, sy(y2), item.width / 2);
+    shape("line", {class: "track", x1, y1: sy(y1), x2, y2: sy(y2), "stroke-width": item.width}, group);
   }
   for (const item of ir.tracks) track(item, groups.get(item.layer));
   for (const pad of ir.pads) {
@@ -81,16 +91,24 @@ _SCRIPT = r'''"use strict";
     for (const layer of layers) {
       if (!groups.has(layer)) continue;
       const {x, y} = pad, w = Math.max(1, pad.width), h = Math.max(1, pad.height);
-      extend(x, y, Math.max(w, h) / 2);
-      hit(shape("rect", {class: "pad", x: x-w/2, y: y-h/2, width: w, height: h}, groups.get(layer)),
-        `Pad ${pad.id}`, {Net: pad.net, Layer: pad.layer, Type: pad.pad_type, Position: `${x}, ${y} ${ir.unit}`});
+      extend(x, sy(y), Math.max(w, h) / 2);
+      const rect = shape("rect", {
+        class: "pad", x: x - w / 2, y: sy(y) - h / 2, width: w, height: h,
+      }, groups.get(layer));
+      hit(rect, `Pad ${pad.id}`,
+        {Net: pad.net, Layer: pad.layer, Type: pad.pad_type, Position: `${x}, ${y} ${ir.unit}`}, pad.net);
     }
   }
   function point(item, group, title, radius, detail = {}) {
     if (!group) return;
-    extend(item.x, item.y, radius);
-    hit(shape("circle", {class: "point", cx: item.x, cy: item.y, r: radius}, group), title,
-      {Net: item.net, Layer: item.layer, Position: `${item.x}, ${item.y} ${ir.unit}`, ...detail});
+    extend(item.x, sy(item.y), radius);
+    hit(shape("circle", {class: "point", cx: item.x, cy: sy(item.y), r: radius}, group), title,
+      {Net: item.net, Layer: item.layer, Position: `${item.x}, ${item.y} ${ir.unit}`, ...detail}, item.net);
+    if (item.net) {
+      const label = shape("text", {x: item.x + radius + 3, y: sy(item.y) + 3,
+        fill: "#e6edf3", "font-size": "11px", "pointer-events": "none"}, group);
+      label.textContent = item.net;
+    }
   }
   for (const item of ir.testpoints) point(item, groups.get(item.layer), `Test point ${item.id}`, 10);
   if (plan) {
