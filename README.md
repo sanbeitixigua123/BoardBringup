@@ -10,18 +10,19 @@
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 所处阶段 | **Phase 0、Phase 1 与 Phase 2 均已实现并通过核心闭环验证**：Phase 2 覆盖 DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁，并完成 Codex 交叉审查加固；**下一阶段为 Phase 3**（表驱动诊断规则、LLM 下一步最优测量 Grounding、离线交互式上电工作台） |
-| 代码状态 | `src/boardbringup/` 与 `tests/` 已落地；`python -m unittest discover -s tests -v` 实测 **`Ran 178 tests`，`OK`**；`node -c src/boardbringup/eda/bridge/read_board.js` 通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库 |
-| 只读底座 | `.eprj2` / `.eprj3` 离线读取器与官方 CLI 在线适配器共用同一条规范化链路，产出同一 `CircuitIR` |
+| 所处阶段 | **Phase 0、Phase 1、Phase 2 与 Phase 3 核心软件闭环均已实现并验证**：Phase 2 覆盖 DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁，三块原创板 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 的严格写入正例、安全拒写反例与确定性重跑全部实证；Phase 3 覆盖表驱动诊断模板、焊接顺序指引、故障域诊断引擎、Grounded LLM 选择器、离线 HTML5/SVG 工作台与 `diagnose` / `workbench export` CLI，并完成 Codex 交叉审查 P1/P2 加固 |
+| 代码状态 | `src/boardbringup/` 与 `tests/` 已落地；`python -m unittest discover -s tests -v` 实测 **`Ran 206 tests`，`OK`**；`node -c src/boardbringup/eda/bridge/read_board.js` 通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库 |
+| 只读底座 | `.eprj3`（目录与 manifest 两种输入）与 `.eprj2` 离线读取器、官方 CLI 在线适配器共用同一条规范化链路，产出同一 `CircuitIR`；`.eprj3` / `.epcb2` 已完成真实工程的原生字段映射（`eda/offline/eprj3.py`），工程根目录受路径逃逸与符号链接防护 |
+| 原创验收工程 | `examples/boards/{BoardA_L3,BoardB_L4,BoardC_Refusal}` 三块脱敏原创 `.eprj3` 工程，配套规格 `examples/specs/{board_a_spec.yaml,board_b_spec.yaml}` 与验收记录 `docs/acceptance/*` |
 | DFT 规划 | `plan_dft` 支持 `L0_existing_testpoint`、`L1_exposed_pad`（要求已验证 `exposed=True`）、`L3_direct_testpoint`、`L4_short_stub_testpoint`；`L2`、背面布放、覆铜重铺为显式禁用的扩展插槽 |
 | 写入引擎 | `run_dft_apply` 在独立暂存副本上写入，强制 5 道门禁全部通过后才以同卷重命名交付；`pcb_uuid` 重开绑定、全量原生 DRC、交付前 SHA256 绑定均已实现 |
-| 端到端实测 | 在由官方 `eda.pcb_PrimitivePour.delete()` 派生的**去覆铜隔离临时副本**上，真实 `lceda-pro` 端到端 `dft apply` 中 strict `L3` 与 strict `L4` 均通过全部 5 道门禁（`delivered=True`），源工程 SHA256 零改动、重开 `inspect` 一致 |
-| 拒写实测 | 真实满铺单板样本上，`dft plan --allow-levels L3,L4` 与 `dft apply --allow-levels L3,L4` 对**全部 13 个网络**安全拒写（`POUR_COLLISION`，退出码 `2`，`delivered=False`，0 个输出文件泄漏，源 SHA256 不变） |
-| 确定性 | 同一工程的**重复检查得到相同 `snapshot_id`**：离线模式连续 2 次一致、在线模式连续 2 次一致 |
+| 端到端实测 | 原创 `BoardA_L3`（strict `L3`）与 `BoardB_L4`（strict `L4`）上真实 `lceda-pro` 端到端 `dft apply` 均通过全部 5 道门禁（`RC=0`、`delivered=True`），源工程 SHA256 零改动、重开 `inspect` 一致；直接以 `.eprj3` manifest 文件为输入同样通过 |
+| 拒写实测 | 原创 `BoardC_Refusal` 上 4 个高风险网络全部几何安全拒写（`RC=2`、`delivered=False`、0 个输出文件泄漏、源 SHA256 不变）；另有 2 次真实后端故障注入（`ratline_zero` 分页未读全、`detailed_drc` `INCOMPLETE_RESULT`）均 `rejected` 且 0 输出 |
+| 确定性 | 三块原创 `.eprj3` 工程各自连续 2 次在线/离线检查与 DFT 规划均得到相同 `snapshot_id` 与一致结论 |
 | 源工程保护 | 全部只读与写入实测中源工程文件 SHA256 前后一致（零改动） |
-| 诊断 / 工作台 | **尚未开始**：故障域诊断、下一步测量 Grounding 与离线工作台属 Phase 3 |
+| 诊断 / 工作台 | **已实现并完成软件回归**：五类表驱动诊断模板、焊接顺序指引、断电电阻前置门禁、信息增益测量排序、Grounded LLM 选择器与 100% 离线 HTML5/SVG 工作台；**尚缺真实带电硬件与实体仪器实测** |
 
-> 说明：样本为一个既有的离线单板工程（不在本仓库内，不复制、不提交、不引用其名称或任何本地绝对路径），所有结论以本机真实执行记录为准。Phase 2 的"核心闭环验证"只代表**规划、写入、门禁与事务交付链路**在设定场景下成立；五项量化验收目标仍按真实证据逐项标注，**没有任何一项被虚标为已通过**。
+> 说明：`examples/boards/` 下的三块工程均为本项目自建的脱敏原创样板，不含任何私有工程、用户名或本地绝对路径；所有结论以真实执行记录与 `docs/acceptance/*` 为准。五项量化验收目标按证据逐项标注：①②③ 已实证，④⑤ 仍为进行中，**不存在无证据的"已通过"标注**。
 
 ---
 
@@ -69,7 +70,7 @@ BoardBringup 面向低压直流板卡（LDO / DCDC / 分压 / 负载开关 / 使
 
 ---
 
-## 4. 包结构、分层与 Phase 2 增量
+## 4. 包结构、分层与 Phase 2/3 增量
 
 ### 4.1 实际实现的包结构
 
@@ -78,7 +79,7 @@ pyproject.toml                   # setuptools；包名 boardbringup、版本 0.1
 src/boardbringup/
   __init__.py                    # 包版本入口
   __main__.py                    # python -m boardbringup 入口
-  cli.py                         # doctor / inspect / dft plan / dft apply
+  cli.py                         # doctor / inspect / dft plan / dft apply / diagnose / workbench export
   ir/
     models.py                    # RawBoard/Raw* 与 CircuitIR/* 的冻结模型（frozen + extra=forbid）
     normalize.py                 # 单位归一（mil）、排序去重、快照哈希、evidence_ids 生成
@@ -89,7 +90,7 @@ src/boardbringup/
     offline/
       __init__.py                # read_project 分发（.eprj2 / .eprj3）与格式识别
       eprj2.py                   # SQLite 只读元数据提取（?mode=ro + PRAGMA query_only）
-      eprj3.py                   # 目录型工程的可识别图元映射 + 不透明记录保留
+      eprj3.py                   # 目录/manifest 输入、原生字段映射、工程根路径防护 + 不透明记录保留
   dft/
     __init__.py                  # 领域导出
     ports.py                     # StrategyMetadata / DftCandidate / PlacementPlan / StrategyRegistry
@@ -101,25 +102,42 @@ src/boardbringup/
     __init__.py                  # 门禁导出
     ports.py                     # GateResult / VerificationReport / GatePipeline（Fail-Closed 聚合）
     gates.py                     # 5 道门禁实现与默认管线
-  diagnosis/ports.py             # ConstraintRule / Observation / MeasurementOption / RuleProviderRegistry
-  llm/ports.py                   # Decision 严格结构、validate_decision、DeterministicAbstainClient
-  workbench/__init__.py          # 离线工作台占位（Phase 3）
+  diagnosis/
+    ports.py                     # ConstraintRule / Observation / MeasurementOption / RuleProviderRegistry
+    spec.py                      # BringupSpec / StageSpec / ComponentSpec / RailSpec 与 YAML/观测加载
+    templates.py                 # LDO / DCDC / 分压 / 负载开关 / 使能复位五类表驱动模板与故障域构建
+    soldering.py                 # 焊接阶段计划生成与阶段前置校验
+    engine.py                    # diagnose_board、断电电阻前置门禁、信息增益排序与阶段锁
+  llm/
+    ports.py                     # Decision 严格结构、validate_decision、DeterministicAbstainClient
+    client.py                    # GroundedDecisionSelector 与 stdlib OpenAI 兼容客户端（失败即 abstain）
+  workbench/
+    __init__.py                  # 工作台导出入口
+    payload.py                   # 工作台 JSON 载荷与 XSS 安全 JSON 转义
+    _script.py                   # 内联客户端脚本（规则/安全实时评估、观测导入导出）
+    generator.py                 # 自包含离线 HTML5 + 交互式 SVG 生成
 tests/
   unit/test_ir_normalize.py              # 9 项：快照确定性、单位等价、去重、冻结模型、非法数值
   unit/test_dft_geometry_and_strategies.py  # 41 项：板框提取、碰撞分类、L0/L1/L3/L4 策略与写入计划
-  contract/test_offline_readers.py       # 10 项：离线读取、确定性、选择器与路径拒绝
-  contract/test_lceda_cli_adapter.py     # 37 项：CLI 适配、暂存副本、保存/回读/飞线/DRC/CSV 解析
+  unit/test_diagnosis_engine.py          # 15 项：五类模板、阶段锁、断电门禁、信息增益与 LLM Grounding
+  contract/test_offline_readers.py       # 16 项：离线读取、确定性、选择器与路径拒绝
+  contract/test_lceda_cli_adapter.py     # 38 项：CLI 适配、暂存副本、保存/回读/飞线/DRC/CSV 解析
   contract/test_llm_grounding_contract.py    # 13 项：决策封闭、Grounding 与拒绝降级
   contract/test_verification_gates.py    # 48 项：5 道门禁与事务/注入式 fail-closed 反例
   contract/test_dft_cli_and_write_adapter.py # 20 项：DFT CLI、参数、写入适配与交付边界
+  contract/test_workbench_and_phase3_cli.py  # 6 项：诊断/工作台 CLI、离线 HTML、XSS 与观测导入导出
+examples/
+  boards/{BoardA_L3,BoardB_L4,BoardC_Refusal}/   # 脱敏原创 .eprj3 + .epcb2 + 原理图
+  specs/{board_a_spec.yaml,board_b_spec.yaml}    # 上电阶段、器件、电源轨与容差规格
 docs/
   architecture/v1_architecture.md
   phase0/phase0_summary.md
+  acceptance/{board_a_l3.md,board_b_l4.md,board_c_refusal.md}
 ```
 
 **分层约束**：只有 `eda/` 持有可执行文件调用、固定桥脚本与离线格式/SQLite 细节；`dft/` 只消费 `CircuitIR` 与 `EDA` 边界 DTO，不直接触达原生 API；`verification/` 只依据后端回读证据判定；入口层不做业务判断。
 
-### 4.2 Phase 2 模块职责
+### 4.2 Phase 2 / Phase 3 模块职责
 
 **`src/boardbringup/dft/`**
 
@@ -145,7 +163,7 @@ docs/
 - `dft plan`：只读规划，`--allow-levels`、`--net`、`--side`、`--no-prefer-reuse`、`--json`、`--out`；
 - `dft apply`：`--out-project` 必填，另有 `--report`、`--allow-levels`、`--net`、`--side`、`--no-prefer-reuse`、`--json`；`plan` 在全部网络被拒时返回退出码 `2`，`apply` 在未交付时返回 `2`。
 
-**`tests/`**：`unit/test_ir_normalize.py`、`unit/test_dft_geometry_and_strategies.py`、`contract/test_offline_readers.py`、`contract/test_lceda_cli_adapter.py`、`contract/test_llm_grounding_contract.py`、`contract/test_verification_gates.py`、`contract/test_dft_cli_and_write_adapter.py`，合计 178 项。
+**`tests/`**：`unit/test_ir_normalize.py`、`unit/test_dft_geometry_and_strategies.py`、`contract/test_offline_readers.py`、`contract/test_lceda_cli_adapter.py`、`contract/test_llm_grounding_contract.py`、`contract/test_verification_gates.py`、`contract/test_dft_cli_and_write_adapter.py`、`unit/test_diagnosis_engine.py`、`contract/test_workbench_and_phase3_cli.py`，合计 206 项。
 
 ### 4.3 已实证的运行时事实
 
@@ -155,14 +173,14 @@ docs/
 | **跨副本稳定身份（Codex 交叉审查加固项）** | `eda/bridge/read_board.js` | 元件封装记录只保留 `uuid` 与 `name`；每次暂存副本由客户端动态生成的 `libraryUuid` 被显式剔除，避免同一工程因副本不同而漂移快照 | 仅剔除该动态字段；其他原生属性仍按原值进入不透明记录 |
 | **在线只读采集** | `eda/lceda_cli.py` + `bridge/read_board.js` | 输出 `source_kind=online_cli`、`completeness=full`；实测采集 13 个网络、62 个焊盘、3 个原生 `TEST`，源文件 SHA256 前后一致 | 仅单一客户端版本与单一样本 |
 | **离线 `.eprj2` 只读** | `eda/offline/eprj2.py` | SQLite 以只读 URI（`?mode=ro`）打开并启用 `PRAGMA query_only`；输出 `source_kind=offline_eprj2`、`completeness="partial"`；无法映射的记录原样进入 `opaque_records`，**不臆造图元** | 当前实现只解析数据库元数据（版本表、工程表、结构表、历史计数），**对既有样本产出 0 个板级图元、8 条不透明记录**；板级表映射仍待补齐 |
-| **离线 `.eprj3` 只读** | `eda/offline/eprj3.py` | 可识别图元映射为 `CircuitIR`，无法识别/部分解析的记录逐字保留；快照恒为 `partial`；契约测试覆盖确定性、选择器匹配与拒绝非法路径 | 仅由合成夹具覆盖，**尚未在真实 `.eprj3` 工程上实测** |
+| **离线 `.eprj3` 只读** | `eda/offline/eprj3.py` | 可识别图元映射为 `CircuitIR`，无法识别/部分解析的记录逐字保留；快照恒为 `partial`；契约测试覆盖确定性、选择器匹配与拒绝非法路径；`.epcb2` 原生字段（网络 / 焊盘 / 走线）离线解析已在 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程上核对 | 仅覆盖已建模字段；未识别记录仍以不透明条目保留，不代表全量板级语义 |
 | **原生 DRC Fail-Closed 翻译** | `eda/lceda_cli.py`（`detailed_drc`） | 仅 `status == "COMPLETE"` 且无错误才视为完整；`INCOMPLETE_RESULT`、`RULE_ERROR`、缺状态、`complete=false`、请求规则未检查一律返回拦截态；`pro-api 0.3.74` 的 `checkDetailed()` 通过固定桥调用 | 映射矩阵基于单一 `pro-api` 版本；跨版本需重新取证 |
 | **测试点 CSV 解析** | `eda/lceda_cli.py`（`export_testpoints`） | 识别原生表头 `Number,Net,Center X,Center Y,Layer,Hole Size`（`centerx`/`centery` 别名），并支持带单位后缀（`mm`/`inch`）的坐标换算为 mil；重复/未知列名、无法唯一绑定 `TEST` 焊盘、集合不完整均 Fail-Closed | 依赖导出列集合与快照完全一致；多页导出未覆盖 |
 | **原生桥写入与回读** | `eda/bridge/read_board.js` + `eda/lceda_cli.py` | `apply_write_plan` 创建原生 SMD `TEST`、短支路与 `TopSilkscreen` 丝印；`readback_receipt` 在重开会话中逐项回读；写入回执必须与计划逐项对齐 | 仅覆盖 `L3`/`L4` 的单焊盘、单支路、单丝印；批量多网络仍在同一事务内 |
 | **坐标与单位契约** | `ir/normalize.py` | 几何入场统一换算为 mil（`mil`=1.0、`mm`=1000/25.4、`inch`=1000），坐标按笛卡尔 Y 轴朝上语义处理，旋转角不做换算；几何保留 4 位小数并将 `-0.0` 归一为 `0.0` | 在线/离线坐标一致性已验证到"同一 `CircuitIR` 语义"；离线样本暂无板级图元 |
 | **严格写入正例（去覆铜隔离副本）** | `dft/workflow.py` + `verification/gates.py` | 真实 `lceda-pro` 端到端 `dft apply`：strict `L3` 与 strict `L4` 均通过 `explicit_save`、`reopen_readback`、`ratline_zero`、`detailed_drc`、`testpoint_export` 五道门禁，`delivered=True`；源 SHA256 不变（0 diff）；重开 `inspect` 一致；`L4` 为单条短支路 + 原生 SMD `TEST` + `TopSilkscreen` 标签 | 正例运行在由官方 `eda.pcb_PrimitivePour.delete()` 派生的去覆铜临时副本上，**不等于满铺原始工程可直接写入** |
 | **满铺拒写反例** | `dft/planner.py` + `dft/geometry.py` | 真实满铺单板样本上，`dft plan --allow-levels L3,L4` 与 `dft apply --allow-levels L3,L4` 对全部 **13 个网络**拒写（`POUR_COLLISION`，退出码 `2`，`delivered=False`，0 个泄漏输出文件，源 SHA256 不变） | 拒写结论仅限该样本；不覆盖异网铜、禁布与板框越界的真实硬件样本 |
-| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests -v` 实测 **`Ran 178 tests`，`OK`**；`node -c src/boardbringup/eda/bridge/read_board.js` 通过 | 仅 Python 标准库 `unittest`；不含真实 GUI 交互测试 |
+| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests -v` 实测 **`Ran 206 tests`，`OK`**；`node -c src/boardbringup/eda/bridge/read_board.js` 通过；`.epcb2` 原生字段离线解析已由 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程的网络 / 焊盘 / 走线离线核对；Phase 3 回归由 `tests/unit/test_diagnosis_engine.py` 与 `tests/contract/test_workbench_and_phase3_cli.py` 覆盖 | 仅 Python 标准库 `unittest`；不含真实 GUI 交互测试与物理样板实测 |
 
 ### 4.4 快照与证据契约
 
@@ -180,8 +198,8 @@ docs/
 | **`CircuitIR`** | 已实现冻结模型、单位归一、排序去重、快照与证据生成 | 结构版本演进；新增图元类型必须带独立集合与证据规则 |
 | **`PlacementStrategy`** | 已实现 `L0`/`L1`/`L3`/`L4` 四个 V1 策略与注册表；`L2`、背面布放、覆铜重铺以禁用插槽占位 | 启用 `L2` 过孔开窗、背面布放与受控覆铜策略 |
 | **`VerificationGate`** | 已实现 5 道生产门禁与默认管线；空报告、异常门禁、类型错误、ID 不匹配、`pass` 但 `complete=False` 一律降级为 `error`；事务层强制必需门禁不可被替换 | 追加可选 DFM 门禁 |
-| **`DiagnosisRuleProvider`** | `diagnosis/ports.py` 已提供约束模型、观测、测量选项与注册表，规则必须绑定当前 `snapshot_id` 且证据必须属于当前快照 | Phase 3：表驱动 LDO / DCDC / 分压 / 负载开关 / 使能复位模板 |
-| **`LLMClient`** | `llm/ports.py` 已提供严格 `Decision`（`strict` + `extra=forbid` + `frozen`）、`validate_decision` 与离线 `DeterministicAbstainClient` | Phase 3：在同一校验入口下接入下一步测量推荐 |
+| **`DiagnosisRuleProvider`** | 已实现：`diagnosis/spec.py` 约束模型、`diagnosis/templates.py` 五类表驱动模板（LDO / DCDC / 分压 / 负载开关 / 使能复位）、`diagnosis/soldering.py` 焊接指引、`diagnosis/engine.py` 故障域判别与阶段锁；规则必须绑定当前 `snapshot_id` 且证据必须属于当前快照 | 扩充更多器件模板与真实工况库 |
+| **`LLMClient`** | 已实现：严格 `Decision`（`strict` + `extra=forbid` + `frozen`）、`validate_decision`、`GroundedDecisionSelector`，以及仅依赖标准库的 `OpenAICompatibleLLMClient`；决策空间仍封闭，无法绕过门禁 | 多厂商横向兼容矩阵留待后续阶段 |
 
 **防幻觉 Grounding 契约（已由契约测试覆盖）**：决策空间封闭为 `select_measurement` / `request_observation` / `abstain`，schema 中不存在坐标、原生 JS、任意对象操作或门禁控制字段；校验失败直接拒绝，不降级执行；`EDABackend.apply()` 只接受几何校验器签发的计划，LLM 输出无法绕过门禁。
 
@@ -246,15 +264,15 @@ docs/
 
 ## 7. 五项量化目标验收表（诚实状态）
 
-> 状态口径：`已实证` = 已有可复现的本地执行记录；`进行中` = 部分基础已实证，端到端验收未完成；`待验证` = 尚未开始或尚无证据。**当前没有任何一项被标记为已通过。**
+> 状态口径：`已实证` = 已有可复现的本地执行记录；`进行中` = 部分基础已实证，端到端验收未完成；`待验证` = 尚未开始或尚无证据。
 
 | # | 量化验收目标 | 核验证据 | 已实证基础 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| ① | **2/2 严格写入正例**：A 板验 L3、B 板验 L4，均完成显式保存、销毁重开回读、目标网 0 飞线、0 新增 DRC，且新增测试点 CSV 唯一匹配 1 条 | 门禁记录、图元前后对照、CSV 差分、源 SHA256 指纹 | 在由官方 `eda.pcb_PrimitivePour.delete()` 派生的**去覆铜隔离临时副本**上，真实 `lceda-pro` 端到端 `dft apply` 中 strict `L3` 与 strict `L4` 均干净通过全部 5 道 Fail-Closed 门禁（`explicit_save`、`reopen_readback`、`ratline_zero`、`detailed_drc`、`testpoint_export` 全为 `pass`，`delivered=True`）；源工程 SHA256 不变（0 diff）；重开 `inspect` 确认一致；`L4` 为单条短支路 + 原生 SMD `TEST` + `TopSilkscreen` 丝印标签。**独立开源原创 A 板 / B 板 `.eprj3` 模板仍待创建**，前置条件是先加入一个干净的空白 `.eprj3` 种子工程 | `进行中` |
-| ② | **6/6 反例拒绝交付**，产出 0 个被误放行的副本：C 板验同网满铺、禁布相交、板框越界、异网冲突；A/B 验分页不完整与 `INCOMPLETE_RESULT` 注入 | 拒写原因、阶段记录、隔离副本清单 | 真实满铺单板样本上，`dft plan --allow-levels L3,L4` 与 `dft apply --allow-levels L3,L4` 对**全部 13 个网络**安全拒写（`POUR_COLLISION`，退出码 `2`，`delivered=False`，**0 个泄漏输出文件**，源 SHA256 不变）；门禁与事务注入反例由 `tests/contract/test_verification_gates.py` 的 **48 项**契约测试覆盖（DRC 不完整 / `INCOMPLETE_RESULT`、`save=False`、重开回读不一致/漂移、飞线分页停滞/残留飞线、CSV 导出不完整、源 SHA256 篡改、`pcb_uuid` 漂移、DRC 严重度升级/网络漂移、自定义假门禁绕过防护）。**真实硬件端到端 C 板（禁布/板框/异网铜）与原始 `.eprj3` 种子上的在线 CLI 故障注入仍待执行** | `进行中` |
-| ③ | **3/3 原创工程**（A/B/C）在干净环境各复跑 2 次，得到一致的规范化结论，源 SHA256 改动为 0 | 输入指纹、运行记录、输出摘要（含复用/补点/拒写三类结果） | 真实样本离线与在线各重复 2 次 `snapshot_id` 一致、源 SHA256 零改动已实证；`L0`/`L1` 复用与满铺拒写路径已实测；**原创 A/B/C 工程尚未建立**（离线 `.eprj2` 板级映射覆盖不足，且缺少空白 `.eprj3` 种子） | `进行中` |
-| ④ | **2/2 带电样板**各记录至少 2 组真实工况，并各验证至少 1 次故障域与下一测量建议切换 | 测量值、时间、规则命中、推荐变更记录 | 仅有观测/规则/测量选项的数据契约与注册表聚合，无引擎实现 | `待验证`（Phase 3） |
-| ⑤ | **1 段端到端演示、3 份样板验收记录、1 份可复跑 README**，能逐项追溯目标 ①–④ | 演示视频、验收记录、版本与证据位置索引 | 本 README 已给出 Phase 1/2 可复跑命令、文档索引与证据位置；Phase 0/1/2 实测记录可追溯 | `进行中`（演示与样板记录未产出） |
+| ① | **2/2 严格写入正例**：A 板验 L3、B 板验 L4，均完成显式保存、销毁重开回读、目标网 0 飞线、0 新增 DRC，且新增测试点 CSV 唯一匹配 1 条 | 门禁记录、图元前后对照、CSV 差分、源 SHA256 指纹 | 原始 `BoardA_L3` 工程（`L3`，新增 `tp:43e45245aa568bcf` @ (400.0, 400.0)）与原始 `BoardB_L4` 工程（`L4`，新增 `tp:8f90aa2ac19b726a` @ (350.0, 335.0)，含单条短支路与 `TopSilkscreen` 丝印）均直接对 `.eprj3` 执行 `dft apply`，5/5 Fail-Closed 门禁全 `pass`（`RC=0`、`delivered=True`），重开 `inspect` 一致，源工程 SHA256 0 diff；直接以 `.eprj3` 清单调用的路径同样 5/5 通过。验收记录：[`docs/acceptance/board_a_l3.md`](docs/acceptance/board_a_l3.md)、[`docs/acceptance/board_b_l4.md`](docs/acceptance/board_b_l4.md) | `已实证` |
+| ② | **6/6 反例拒绝交付**，产出 0 个被误放行的副本：C 板验同网满铺、禁布相交、板框越界、异网冲突；A/B 验分页不完整与 `INCOMPLETE_RESULT` 注入 | 拒写原因、阶段记录、隔离副本清单 | 6/6 拒绝且 0 个泄漏副本：`BoardC_Refusal` 4 项几何拒写（`NET_POUR` → `POUR_COLLISION`；`NET_KEEPOUT` → `KEEPOUT_OR_FILL_COLLISION`；`NET_EDGE` 主因 `KEEPOUT_OR_FILL_COLLISION`、`detail_codes` 含 `OUTLINE_OR_CLEARANCE_COLLISION`；`NET_DENSE` → `FOREIGN_COPPER_COLLISION`，均 `RC=2`）+ 2 项真实后端注入失败（`BoardA_L3` 的 `ratline_zero` 分页不完整、`BoardB_L4` 的 `detailed_drc` `INCOMPLETE_RESULT`，均 `rejected`、0 输出）。验收记录：[`docs/acceptance/board_c_refusal.md`](docs/acceptance/board_c_refusal.md) | `已实证` |
+| ③ | **3/3 原创工程**（A/B/C）在干净环境各复跑 2 次，得到一致的规范化结论，源 SHA256 改动为 0 | 输入指纹、运行记录、输出摘要（含复用/补点/拒写三类结果） | 3 个原始 `.eprj3` 工程（`BoardA_L3`、`BoardB_L4`、`BoardC_Refusal`）均连续 2 次执行 `inspect --mode online`、`inspect --mode offline` 与 `dft plan --mode online`，`snapshot_id` 与各项决策完全一致，源工程 SHA256 0 改动 | `已实证` |
+| ④ | **2/2 带电样板**各记录至少 2 组真实工况，并各验证至少 1 次故障域与下一测量建议切换 | 测量值、时间、规则命中、推荐变更记录 | 核心软件诊断引擎、断电电阻前置门禁、前置阶段锁与离线 HTML5/SVG 工作台均已实现，并在真实 `BoardA_L3` / `BoardB_L4` 快照 + `examples/specs/*.yaml` 上验证（多工况切换：断电阶段锁定 → 电阻阶段解锁 → 压降故障域 `rail:3V3_LDO = suspect`、`rail:VIN_5V = ruled_out`）；**尚待 2 块带电物理样板的真实万用表/示波器读数实测** | `进行中` |
+| ⑤ | **1 段端到端演示、3 份样板验收记录、1 份可复跑 README**，能逐项追溯目标 ①–④ | 演示视频、验收记录、版本与证据位置索引 | 3 份实证样板验收记录（`docs/acceptance/`）与可复跑 `README.md` 已完成；**尚待端到端演示视频录制** | `进行中` |
 
 ---
 
@@ -264,14 +282,14 @@ docs/
 | --- | --- | --- | --- |
 | **Phase 0** | 官方 CLI 能力摸底与立项冻结 | 6 项冒烟实测记录、运行时特征与覆铜策略定案、架构定稿 | ✅ **已过关**：6/6 `PASS`、无头 10/10、源文件零改动 |
 | **Phase 1** | 只读底座与 `CircuitIR` 骨架 | `ir/`、`eda/ports.py`、`lceda_cli.py` 与固定桥接、`eda/offline/` 两种格式读取、六个端口契约骨架 | ✅ **已验收**：双模式确定性快照、源 SHA256 零改动、Fail-Closed 翻译契约成立 |
-| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已实现并通过核心闭环验证**：178 项测试通过、`node -c` 通过、strict `L3`/`L4` 端到端 5 门禁交付、满铺样本 13 网络安全拒写；指标 ① ② 的原创工程验收仍待补齐 |
-| **Phase 3** | 表驱动诊断、LLM 下一步测量 Grounding 与离线交互式上电工作台 | `diagnosis/` 规则引擎与五类模板、`llm/` Grounding 接入、离线工作台、演示材料 | 指标 ③ ④ ⑤ 实证通过 |
+| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已验收**：指标 ① ② ③ 已在原始 A/B/C `.eprj3` 工程上实证，206 项测试通过、`node -c` 通过，并完成 Codex 交叉审查加固 |
+| **Phase 3** | 表驱动诊断、LLM 下一步测量 Grounding 与离线交互式上电工作台 | `diagnosis/` 规则引擎与五类模板、`llm/` Grounding 接入、离线工作台、演示材料 | 核心软件闭环与多工况仿真回归已验证；真实硬件样板实测与演示视频仍待完成 |
 
 > 路线图随实测结果调整；任何阶段的完成状态以证据为准，不以计划为准。
 
 ---
 
-## 9. 可复现命令（Phase 1 与 Phase 2 已验证）
+## 9. 可复现命令（Phase 1–3 已验证）
 
 ```powershell
 # 1) 可编辑安装（项目初始化时已按此方式完成；本机 pip show 显示 Editable project location 指向本仓库）
@@ -280,7 +298,7 @@ pip install --no-build-isolation --no-deps -e .
 # 2) 固定桥脚本语法检查（实测退出码 0）
 node -c src/boardbringup/eda/bridge/read_board.js
 
-# 3) 单元与契约测试（实测：Ran 178 tests ... OK）
+# 3) 单元与契约测试（实测：Ran 206 tests ... OK）
 python -m unittest discover -s tests -v
 
 # 4) 环境与 EDA 自检（实测返回 available=true，版本横幅 JLCEDA Pro 4.1.100.53085c8e）
@@ -298,6 +316,11 @@ python -m boardbringup dft plan <project_path> --mode online --allow-levels L3,L
 python -m boardbringup dft apply <project_path> --out-project <copy_path> --allow-levels L3,L4 --json
 python -m boardbringup dft apply <project_path> --out-project <copy_path> --net <net_name> --allow-levels L3 --no-prefer-reuse --json
 python -m boardbringup dft apply <project_path> --out-project <copy_path> --net <net_name> --allow-levels L4 --no-prefer-reuse --json
+
+# 8) Phase 3 故障域诊断与离线交互式工作台（已在原始 BoardA_L3 / BoardB_L4 快照上实测）
+python -m boardbringup diagnose <project_or_ir> --mode online --spec examples/specs/board_a_spec.yaml --json
+python -m boardbringup diagnose <project_or_ir> --spec examples/specs/board_a_spec.yaml --observations <obs.json> --completed-stage power_input --json
+python -m boardbringup workbench export <project_or_ir> --mode online --spec examples/specs/board_a_spec.yaml --dft-plan <plan.json> --out <workbench.html> --json
 ```
 
 补充说明：
@@ -307,7 +330,8 @@ python -m boardbringup dft apply <project_path> --out-project <copy_path> --net 
 - `boardbringup` 控制台脚本需要 Python 的 `Scripts` 目录在 `PATH` 中才可用，因此文档统一使用 `python -m boardbringup`。
 - `inspect --out <path>` 可写出规范化 `CircuitIR` JSON，但输出路径不允许落在源工程内或与源文件相同；`.eprj3` 目录型工程使用同一组命令。
 - `dft plan` 支持 `--mode`、`--out`、`--board`、`--pcb-uuid`、`--net`（可重复）、`--allow-levels`、`--side`、`--no-prefer-reuse`、`--json`；`dft apply` 以 `--out-project` 为必填，另有 `--report`，**不接受** `--mode`。
-- strict `L3`/`L4` 正例运行在去覆铜隔离临时副本上，覆铜由官方 `eda.pcb_PrimitivePour.delete()` 派生；这不是对原始满铺工程的写入承诺。
+- `diagnose` 支持 `--mode`、`--spec`、`--observations`、`--completed-stage`、`--json`；`workbench export` 支持 `--mode`、`--spec`、`--dft-plan`、`--out`、`--json`。
+- 指标 ①② 的正例与反例均在原始 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` `.eprj3` 工程上执行；写入仍只在独立交付副本中完成，源工程 SHA256 保持 0 改动。
 
 ---
 
@@ -319,6 +343,10 @@ python -m boardbringup dft apply <project_path> --out-project <copy_path> --net 
 | [`AGENTS.md`](AGENTS.md) | 多代理分工、`README` 同步纪律、写入安全与开源合规约束 |
 | [`docs/architecture/v1_architecture.md`](docs/architecture/v1_architecture.md) | V1 分层架构、`CircuitIR` 规范、六个端口契约与 Fail-Closed 安全保证 |
 | [`docs/phase0/phase0_summary.md`](docs/phase0/phase0_summary.md) | Phase 0 脱敏实测结论、运行时特征与对后续阶段的约束 |
+| [`examples/specs/board_a_spec.yaml`](examples/specs/board_a_spec.yaml) / [`examples/specs/board_b_spec.yaml`](examples/specs/board_b_spec.yaml) | A/B 样板板级规格：供电轨、约束模板与诊断阈值样例 |
+| [`docs/acceptance/board_a_l3.md`](docs/acceptance/board_a_l3.md) | A 板 strict `L3` 正例验收记录：5 道门禁、回读与 CSV 证据 |
+| [`docs/acceptance/board_b_l4.md`](docs/acceptance/board_b_l4.md) | B 板 strict `L4` 正例验收记录：短支路 + 丝印与门禁证据 |
+| [`docs/acceptance/board_c_refusal.md`](docs/acceptance/board_c_refusal.md) | C 板几何拒写与 A/B 后端注入失败共 6 项反例验收记录 |
 
 ---
 
@@ -332,12 +360,9 @@ python -m boardbringup dft apply <project_path> --out-project <copy_path> --net 
 ### 11.1 已发现的残留风险与未覆盖项
 
 1. **可写暂存副本清理已可观测，只读暂存仍不可观测**：`stage_writable_copy` 清理最多重试 **4 次**（间隔 0.25 s），仍失败时把 `WinError 32` 一类句柄占用信息作为可见的 `cleanup_warnings` 返回并进入交付报告，不再静默忽略；但 `stage_readonly_copy` 的清理仍依赖 `shutil.rmtree(..., ignore_errors=True)`，只读检查后仍可能在系统临时目录残留副本。后者不影响源工程只读性与快照确定性，但仍属数据卫生风险。
-2. **缺少空白 `.eprj3` 初始化命令**：当前没有已文档化的 CLI 命令可以从零离线初始化一个空白 `.eprj3` 工程目录，因此独立开源的 A/B/C 原创种子工程仍需先由桌面客户端导出一个干净的空白 `.eprj3` 后再创建。
-3. **离线 `.eprj2` 板级映射不足**：当前只解析数据库元数据，既有样本实测产出 0 个图元与 8 条不透明记录（`completeness=partial`）。离线模式目前适合元数据核对与确定性验证，**不足以支撑离线 DFT 分析**。
-4. **离线 `.eprj3` 未在真实工程上实测**：仅由合成夹具覆盖，目录结构与真实导出（含嵌套 JSON 变体）仍需真实样本验证；`.eprj3` 在线板级实测同样未覆盖。
-5. **严格写入正例的构造前提**：正例运行在去覆铜隔离副本上，覆铜通过官方 `eda.pcb_PrimitivePour.delete()` 移除；满铺原始工程只验证了**安全拒写**，未验证可写入。两者不能互相外推。
-6. **仅单一客户端与单一 `pro-api` 版本**：`JLCEDA Pro 4.1.100.53085c8e` / `pro-api 0.3.74`；旧版本、损坏工程、超大型工程与并发写入未覆盖。
-7. **Phase 3 未实现**：表驱动故障域诊断、LLM 下一步最优测量 Grounding 与离线交互式工作台仍为空壳，量化目标 ④ 尚无证据。
+2. **离线 `.eprj2` 板级映射不足**：当前只解析数据库元数据，既有样本实测产出 0 个图元与 8 条不透明记录（`completeness=partial`）。离线模式目前适合元数据核对与确定性验证，**不足以支撑离线 DFT 分析**；`.eprj3` 侧仅覆盖已建模的 `.epcb2` 字段，未识别记录仍以不透明条目保留。
+3. **物理样板实测与演示视频未完成**：核心软件闭环（诊断引擎、阶段锁、离线工作台）已在真实 `BoardA_L3` / `BoardB_L4` 快照与 `examples/specs/*.yaml` 上验证，但 2 块带电样板上的真实万用表/示波器读数、故障域切换与下一测量建议尚未实测；端到端演示视频也未录制，量化目标 ④ ⑤ 因此仍为 `进行中`。
+4. **仅单一客户端与单一 `pro-api` 版本**：`JLCEDA Pro 4.1.100.53085c8e` / `pro-api 0.3.74`；旧版本、损坏工程、超大型工程与并发写入未覆盖。
 
 ---
 
