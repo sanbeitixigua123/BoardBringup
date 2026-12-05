@@ -229,8 +229,8 @@ Start-Process "$demoOut\workbench_board_a.html"
 | --- | --- | --- |
 | 1 | 放大板框，点击 `3V3_LDO` 的 `TEST` 焊盘或测试点 | 右侧 `Selection` 显示网络/层/坐标；测量下拉框同步到该网络 |
 | 2 | 尝试选择 `requires_power=true` 的电压测量 | “Blocked by the power safety gate.”，录制按钮禁用 |
-| 3 | 选择 `3V3_LDO` 对地阻值，录入 `1200`，单位 `ohm`，提交 | 断电检查通过数增加；门禁徽标切换为 `POWER CHECKS PASS` |
-| 4 | 录制 `VIN_5V` 对地 `5.02 V`、`3V3_LDO` 对地 `0.12 V` | 故障域表更新：`VIN_5V` → `ruled_out`，`3V3_LDO` → `suspect` |
+| 3 | 依次录入**两项**断电对地阻值：`VIN_5V` 对地 `1500` `ohm`，再切到 `3V3_LDO` 对地 `1200` `ohm`，两项都提交后再确认 | 断电检查通过数先增后满；全部录入完成后门禁徽标才切换为 `POWER CHECKS PASS`，带电解锁可录入电压 |
+| 4 | 确认解锁后录制 `VIN_5V` 对地 `5.02 V`、`3V3_LDO` 对地 `0.12 V` | 故障域表更新：`VIN_5V` → `ruled_out`，`3V3_LDO` → `suspect` |
 | 5 | 点击“Next recommended”推荐的测量 | 下拉框与建议卡同步，说明建议切换链路 |
 
 > 若现场只演示离线能力，可在导出命令中追加 `--mode offline`；口播需明确“这是离线只读快照，不代表在线写入已执行”。

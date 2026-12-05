@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,24 @@ SPEC_A = SPECS_DIR / "board_a_spec.yaml"
 SPEC_B = SPECS_DIR / "board_b_spec.yaml"
 
 PROTECTED_BOARDS = (BOARD_A, BOARD_B, BOARD_C)
-FORBIDDEN_OUT_DIRS = (BOARDS_DIR, SRC_DIR, TESTS_DIR)
+PROTECTED_SOURCE_DIRS = (
+    EXAMPLES_DIR,
+    SRC_DIR,
+    TESTS_DIR,
+    REPO_ROOT / "docs",
+    REPO_ROOT / "scripts",
+    REPO_ROOT / ".git",
+)
 REFUSAL_NETS = ("NET_POUR", "NET_KEEPOUT", "NET_EDGE", "NET_DENSE")
+# Primary refusal reason and the detail codes each BoardC_Refusal net must report.
+REFUSAL_EXPECTATIONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "NET_POUR": ("POUR_COLLISION", ()),
+    "NET_KEEPOUT": ("KEEPOUT_OR_FILL_COLLISION", ()),
+    "NET_EDGE": ("KEEPOUT_OR_FILL_COLLISION", ("OUTLINE_OR_CLEARANCE_COLLISION",)),
+    "NET_DENSE": ("FOREIGN_COPPER_COLLISION", ()),
+}
+# ``stat.FILE_ATTRIBUTE_REPARSE_POINT`` is only exported on Windows hosts.
+_FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x00000400)
 
 
 class DemoError(RuntimeError):
@@ -50,8 +67,48 @@ def _require(condition: bool, message: str) -> None:
         raise DemoError(message)
 
 
+def _is_link(path: Path) -> bool:
+    """Detect symlinks, Windows junctions and other reparse points."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _assert_safe_path(path: Path, *, root: Path) -> None:
+    """Reject linked output paths and anything overlapping protected sources."""
+
+    if path != root and not path.is_relative_to(root):
+        raise ValueError(f"输出路径必须位于输出目录内：{path}")
+    current = root
+    chain = [root]
+    for part in path.relative_to(root).parts:
+        current = current / part
+        chain.append(current)
+    for candidate in chain:
+        if _is_link(candidate):
+            raise ValueError(f"输出路径不能是符号链接、目录联接或重解析点：{candidate}")
+    resolved = path.resolve()
+    for protected in PROTECTED_SOURCE_DIRS:
+        protected_resolved = protected.resolve()
+        if resolved == protected_resolved or resolved.is_relative_to(protected_resolved):
+            raise ValueError(f"输出路径不能位于只读源码目录：{protected_resolved}")
+        if path.exists() and protected.exists() and os.path.samefile(path, protected):
+            raise ValueError(f"输出路径与只读源码路径相同：{protected_resolved}")
+
+
 def _cli_environment() -> dict[str, str]:
     environment = dict(os.environ)
+    # Parent LLM settings must never leak into the demo subprocesses.
+    for name in (
+        "BOARDBRINGUP_LLM_BASE_URL",
+        "BOARDBRINGUP_LLM_MODEL",
+        "BOARDBRINGUP_LLM_API_KEY",
+    ):
+        environment.pop(name, None)
     existing = environment.get("PYTHONPATH")
     environment["PYTHONPATH"] = str(SRC_DIR) + (os.pathsep + existing if existing else "")
     environment["PYTHONIOENCODING"] = "utf-8"
@@ -133,15 +190,16 @@ def _sha256_tree() -> dict[str, str]:
 
 def _resolve_out_dir(raw: str | None) -> tuple[Path, bool]:
     if raw is None:
-        return Path(tempfile.mkdtemp(prefix="boardbringup-demo-")).resolve(), True
-    out_dir = Path(raw).expanduser().resolve()
-    for forbidden in FORBIDDEN_OUT_DIRS:
-        resolved = forbidden.resolve()
-        if out_dir == resolved or out_dir.is_relative_to(resolved):
-            raise DemoError(
-                f"--out-dir 不能位于或等于只读源码目录：{resolved}"
-            )
+        out_dir = Path(tempfile.mkdtemp(prefix="boardbringup-demo-")).resolve()
+        _guard_output_paths(out_dir)
+        return out_dir, True
+    candidate = Path(raw).expanduser()
+    if _is_link(candidate):
+        raise ValueError(f"--out-dir 不能是符号链接、目录联接或重解析点：{candidate}")
+    out_dir = candidate.resolve()
+    _guard_output_paths(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _guard_output_paths(out_dir)
     return out_dir, False
 
 
@@ -168,6 +226,36 @@ def _powered_observations() -> list[dict[str, object]]:
 
 def _regime_observations_path(out_dir: Path, regime: int) -> Path:
     return out_dir / "observations" / f"regime_{regime}.json"
+
+
+def _demo_output_paths(out_dir: Path) -> tuple[Path, ...]:
+    """Every directory and file the demo creates or passes to the CLI."""
+
+    refusal_outputs = [
+        out_dir / "dft" / "refusals" / net.lower() for net in REFUSAL_NETS
+    ]
+    return (
+        out_dir / "doctor.json",
+        out_dir / "plan_a.json",
+        out_dir / "inspect_board_a.json",
+        out_dir / "inspect_board_b.json",
+        out_dir / "workbench_board_a.html",
+        out_dir / "workbench_board_b.html",
+        out_dir / "dft",
+        out_dir / "dft" / "board_a_l3",
+        out_dir / "dft" / "board_b_l4",
+        out_dir / "dft" / "refusals",
+        *refusal_outputs,
+        out_dir / "observations",
+        _regime_observations_path(out_dir, 2),
+        _regime_observations_path(out_dir, 3),
+    )
+
+
+def _guard_output_paths(out_dir: Path) -> None:
+    _assert_safe_path(out_dir, root=out_dir)
+    for path in _demo_output_paths(out_dir):
+        _assert_safe_path(path, root=out_dir)
 
 
 def _diagnose(
@@ -294,6 +382,75 @@ def _apply_dft(
     return payload
 
 
+def _plan_decisions(payload: dict[str, object], label: str) -> list[object]:
+    plan = payload.get("plan")
+    _require(isinstance(plan, dict), f"{label}: 缺少 plan 对象")
+    decisions = plan.get("decisions")
+    _require(isinstance(decisions, list), f"{label}: plan.decisions 必须是列表")
+    return decisions
+
+
+def _assert_l4_delivery(payload: dict[str, object], label: str) -> None:
+    status = payload.get("status")
+    _require(status == "delivered", f"{label}: status 预期 delivered，实际 {status!r}")
+    _require(payload.get("delivered") is True, f"{label}: delivered 预期 True")
+
+    target: dict[str, object] | None = None
+    for item in _plan_decisions(payload, label):
+        if not isinstance(item, dict):
+            continue
+        net = item.get("net")
+        if isinstance(net, dict) and net.get("name") == "VOUT_3V3":
+            target = item
+            break
+    if target is None:
+        raise DemoError(f"{label}: plan.decisions 缺少 VOUT_3V3 的决策")
+    selected_level = target.get("selected_level")
+    _require(
+        selected_level == "L4",
+        f"{label}: VOUT_3V3 selected_level 预期 L4，实际 {selected_level!r}",
+    )
+    action = target.get("action")
+    _require(action == "add_l4", f"{label}: VOUT_3V3 action 预期 add_l4，实际 {action!r}")
+
+
+def _assert_refusal(
+    payload: dict[str, object], net: str, output: Path, label: str,
+) -> None:
+    status = payload.get("status")
+    _require(status == "refused", f"{label}: status 预期 refused，实际 {status!r}")
+    _require(payload.get("delivered") is False, f"{label}: delivered 预期 False")
+    _require(not output.exists(), f"{label}: 拒写后输出目录不应存在：{output}")
+
+    plan = payload.get("plan")
+    _require(isinstance(plan, dict), f"{label}: 缺少 plan 对象")
+    refusals = plan.get("refusals")
+    _require(isinstance(refusals, list), f"{label}: plan.refusals 必须是列表")
+    matched = [
+        item for item in refusals
+        if isinstance(item, dict) and item.get("net_name") == net
+    ]
+    if len(matched) != 1:
+        raise DemoError(f"{label}: plan.refusals 中 {net} 的记录数为 {len(matched)}，预期 1")
+    refusal = matched[0]
+    expected_reason, expected_details = REFUSAL_EXPECTATIONS[net]
+    reason_code = refusal.get("reason_code")
+    _require(
+        reason_code == expected_reason,
+        f"{label}: {net} reason_code 预期 {expected_reason}，实际 {reason_code!r}",
+    )
+    detail_codes = refusal.get("detail_codes")
+    _require(
+        isinstance(detail_codes, list),
+        f"{label}: {net} detail_codes 必须是列表",
+    )
+    for code in expected_details:
+        _require(
+            code in detail_codes,
+            f"{label}: {net} detail_codes 缺少 {code}，实际 {detail_codes!r}",
+        )
+
+
 def _stop_lceda() -> None:
     _progress("停止 lceda-pro 会话（若存在）")
     try:
@@ -303,6 +460,7 @@ def _stop_lceda() -> None:
 
 
 def _run_full_mode(out_dir: Path, artifacts: dict[str, str], regimes: list[dict[str, object]]) -> None:
+    _guard_output_paths(out_dir)
     _progress("步骤 1/7：检查 lceda-pro 环境")
     doctor_path = out_dir / "doctor.json"
     doctor = _parse_json(_run_cli(["doctor", "--json"]), "doctor")
@@ -317,17 +475,21 @@ def _run_full_mode(out_dir: Path, artifacts: dict[str, str], regimes: list[dict[
 
     _progress("步骤 3/7：BoardB_L4 执行 strict L4 写入")
     board_b_output = out_dir / "dft" / "board_b_l4"
-    _apply_dft(BOARD_B, board_b_output, "VOUT_3V3", "L3,L4", "BoardB_L4 dft apply")
+    board_b_payload = _apply_dft(
+        BOARD_B, board_b_output, "VOUT_3V3", "L3,L4", "BoardB_L4 dft apply",
+    )
+    _assert_l4_delivery(board_b_payload, "BoardB_L4 dft apply")
     artifacts["board_b_dft_output"] = str(board_b_output)
 
     _progress("步骤 4/7：BoardC_Refusal 安全拒写反例")
     for net in REFUSAL_NETS:
         output = out_dir / "dft" / "refusals" / net.lower()
         _progress(f"  拒写验证：{net}")
-        _apply_dft(
+        refusal_payload = _apply_dft(
             BOARD_C, output, net, "L3,L4", f"BoardC_Refusal {net}",
             expect_rc=2, expect_delivered=False,
         )
+        _assert_refusal(refusal_payload, net, output, f"BoardC_Refusal {net}")
 
     _progress("步骤 5/7：BoardA_L3 在线检查、DFT 规划与三阶段诊断")
     snapshot_id = _inspect(
@@ -355,6 +517,7 @@ def _run_full_mode(out_dir: Path, artifacts: dict[str, str], regimes: list[dict[
 def _run_skip_eda_mode(
     out_dir: Path, artifacts: dict[str, str], regimes: list[dict[str, object]],
 ) -> None:
+    _guard_output_paths(out_dir)
     _progress("离线模式：跳过 doctor / dft apply / lceda-pro stop")
 
     _progress("步骤 1/4：BoardA_L3 离线检查")
@@ -398,6 +561,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="Offline diagnostic quick mode without lceda-pro",
     )
     parser.add_argument(
+        "--stop-eda", action="store_true",
+        help="Explicitly stop any leftover lceda-pro session after the run",
+    )
+    parser.add_argument(
         "--json", action="store_true",
         help="Print the final structured summary as JSON on stdout",
     )
@@ -428,7 +595,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = _parse_args(argv)
     try:
         out_dir, is_temporary = _resolve_out_dir(options.out_dir)
-    except (DemoError, OSError) as error:
+    except (DemoError, ValueError, OSError) as error:
         print(f"run_demo: {error}", file=sys.stderr)
         return 2
 
@@ -448,7 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Record the failure, then still clean up and verify source integrity below.
         error = exc
     finally:
-        if not options.skip_eda:
+        if options.stop_eda and not options.skip_eda:
             _stop_lceda()
         after = _sha256_tree()
         unchanged = before == after

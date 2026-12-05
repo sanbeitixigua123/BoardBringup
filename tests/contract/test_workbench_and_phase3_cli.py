@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import importlib.util
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import ModuleType
 from typing import Literal
 from unittest import mock
 
@@ -31,6 +33,16 @@ from boardbringup.ir.normalize import normalize_raw_board
 from boardbringup.workbench import export_workbench_html
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_RUN_DEMO_SCRIPT = _REPO_ROOT / "scripts" / "run_demo.py"
+
+
+def _load_run_demo_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("run_demo_under_test", _RUN_DEMO_SCRIPT)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"cannot load demo runner from {_RUN_DEMO_SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 _DATA_SCRIPT = '<script id="boardbringup-data" type="application/json">'
 _EVALUATION_SCRIPT = '<script id="boardbringup-evaluation" type="application/json">'
@@ -266,6 +278,22 @@ class WorkbenchHtmlContractTest(unittest.TestCase):
         self.assertEqual(document.count("http://"), 0)
         self.assertEqual(document.count("https://"), 0)
 
+    def test_workbench_script_avoids_redundant_change_event_on_matching_pad_click(
+        self,
+    ) -> None:
+        ir = _synthetic_ir()
+        state = diagnose_board(ir, spec=_synthetic_spec())
+        document = export_workbench_html(
+            ir, state, dft_plan=plan_dft(ir, net_names=("VCC", "GND")),
+        )
+
+        guard = "if (match && menu.value !== match.option_id) {"
+        assignment = "menu.value = match.option_id;"
+        self.assertIn(guard, document)
+        self.assertIn(assignment, document)
+        # The change event must only be dispatched when the selection really moves.
+        self.assertLess(document.index(guard), document.index(assignment))
+
 
 class Phase3CliContractTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -375,6 +403,31 @@ class Phase3CliContractTest(unittest.TestCase):
         self.assertNotEqual(model_only, 0)
         self.assertIn("must be configured together", model_stderr)
 
+    def test_diagnose_overriding_llm_base_url_isolates_inherited_api_key(self) -> None:
+        environment = {
+            "BOARDBRINGUP_LLM_BASE_URL": "https://primary.example/v1",
+            "BOARDBRINGUP_LLM_MODEL": "primary-model",
+            "BOARDBRINGUP_LLM_API_KEY": "secret-primary",
+            "CUSTOM_LLM_KEY": "custom-secret",
+        }
+        argv = [
+            "diagnose", str(self.ir_path), "--spec", str(self.spec_path),
+            "--llm-base-url", "https://other.example/v1", "--json",
+        ]
+        with mock.patch.dict(os.environ, environment, clear=True), mock.patch(
+            "boardbringup.cli.OpenAICompatibleLLMClient",
+        ) as client_cls:
+            client_cls.return_value = mock.Mock()
+
+            code, _, stderr = self._run(argv)
+            self.assertEqual(code, 0, stderr)
+            self.assertIsNone(client_cls.call_args.kwargs["api_key"])
+
+            client_cls.reset_mock()
+            code, _, stderr = self._run([*argv, "--llm-api-key-env", "CUSTOM_LLM_KEY"])
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(client_cls.call_args.kwargs["api_key"], "custom-secret")
+
     def test_unreachable_llm_falls_back_to_deterministic_recommendation(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=True), self.assertLogs(
             "boardbringup.llm.client", level="WARNING",
@@ -429,6 +482,57 @@ class Phase3ProjectCliContractTest(unittest.TestCase):
 
 
 class DemoRunnerContractTest(unittest.TestCase):
+    def test_run_demo_skip_eda_ignores_partial_parent_llm_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            out_dir = Path(tempdir) / "demo_out"
+            environment = {
+                **os.environ,
+                "PYTHONIOENCODING": "utf-8",
+                "BOARDBRINGUP_LLM_BASE_URL": "http://127.0.0.1:9/v1",
+            }
+            result = subprocess.run(
+                [
+                    sys.executable, "scripts/run_demo.py", "--skip-eda",
+                    "--out-dir", str(out_dir), "--json",
+                ],
+                cwd=str(_REPO_ROOT),
+                env=environment,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = _object(
+                json.loads(result.stdout.lstrip("\ufeff").strip()), "run_demo stdout",
+            )
+            self.assertIs(summary.get("ok"), True)
+            self.assertIs(summary.get("source_sha256_unchanged"), True)
+
+        refusal = subprocess.run(
+            [
+                sys.executable, "scripts/run_demo.py", "--skip-eda",
+                "--out-dir", str(_REPO_ROOT / "scripts" / "demo_out"), "--json",
+            ],
+            cwd=str(_REPO_ROOT),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(refusal.returncode, 2, refusal.stderr)
+        self.assertIn("只读源码目录", refusal.stderr)
+        self.assertFalse((_REPO_ROOT / "scripts" / "demo_out").exists())
+
+        runner = _load_run_demo_module()
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = Path(tempdir)
+            with mock.patch.object(runner, "_is_link", return_value=True):
+                with self.assertRaises(ValueError) as caught:
+                    runner._assert_safe_path(root / "out", root=root)
+            self.assertIn("重解析点", str(caught.exception))
+
     def test_run_demo_skip_eda_is_end_to_end_offline(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             out_dir = Path(tempdir) / "demo_out"
