@@ -1,4 +1,4 @@
-"""Doctor and snapshot inspection, with a lazy offline-reader extension point."""
+"""Board inspection, DFT, diagnosis, and offline workbench commands."""
 
 from __future__ import annotations
 
@@ -9,15 +9,20 @@ import sys
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from yaml import YAMLError
+
 from boardbringup import __version__
 from boardbringup.dft import DftPlanReport, StrategyLevel, plan_dft, run_dft_apply
 from boardbringup.dft.workflow import validate_dft_output_path
+from boardbringup.diagnosis.engine import BringupState, diagnose_board
+from boardbringup.diagnosis.spec import load_bringup_spec, load_observations
 from boardbringup.eda.lceda_cli import (
     DoctorReport, LcedaCliBackend, LcedaCliError, stage_readonly_copy,
 )
 from boardbringup.eda.ports import EditorSession
 from boardbringup.ir.models import BoardSelector, CircuitIR, RawBoard
 from boardbringup.ir.normalize import normalize_raw_board
+from boardbringup.workbench import write_workbench_html
 
 
 @runtime_checkable
@@ -112,6 +117,16 @@ def _inspect(path: Path, selector: BoardSelector, mode: str) -> CircuitIR:
         payload = raw.model_dump()
         payload["warnings"] = (*raw.warnings, warning)
         return normalize_raw_board(RawBoard.model_validate(payload))
+
+
+def _load_ir_or_inspect(
+    target: Path, selector: BoardSelector, mode: str,
+) -> tuple[CircuitIR, Path | None]:
+    target = target.expanduser()
+    source = target.resolve(strict=True)
+    if target.suffix.lower() == ".json" and source.is_file():
+        return CircuitIR.model_validate_json(source.read_text(encoding="utf-8-sig")), source
+    return _inspect(source, selector, mode), source
 
 
 def _doctor() -> DoctorReport:
@@ -244,6 +259,81 @@ def _run_dft(options: argparse.Namespace) -> int:
     return 0 if result.status in ("delivered", "reuse_only") else 2
 
 
+def _add_bringup_arguments(parser: argparse.ArgumentParser, *, export: bool = False) -> None:
+    parser.add_argument("project_or_ir", type=Path, metavar="project_or_ir")
+    parser.add_argument("--mode", choices=("auto", "online", "offline"), default="auto")
+    parser.add_argument("--board", metavar="NAME")
+    parser.add_argument("--pcb-uuid", metavar="UUID")
+    parser.add_argument("--spec", type=Path, metavar="PATH")
+    parser.add_argument("--observations", type=Path, metavar="PATH")
+    parser.add_argument("--completed-stage", action="append", metavar="STAGE")
+    parser.add_argument("--out", type=Path, required=export, metavar="PATH")
+    parser.add_argument("--json", action="store_true", help="Print structured JSON")
+    if export:
+        parser.add_argument("--dft-plan", type=Path, metavar="PATH")
+
+
+def _diagnosis_summary(state: BringupState) -> str:
+    gate = "SAFE TO ENERGIZE" if state.power_safe_to_energize else "POWER-OFF ONLY"
+    recommendation = state.recommended_option
+    status_order = {"confirmed": 0, "suspect": 1, "candidate": 2, "ruled_out": 3}
+    domains = sorted(state.fault_domains, key=lambda item: (status_order[item.status], -item.score, item.domain_id))
+    return "\n".join([
+        f"Board: {state.board_name}", f"Snapshot: {state.snapshot_id}",
+        f"Power gate: {gate}. {state.safety_gate_reason}",
+        f"Completed stages: {', '.join(state.completed_stages) or 'None'}",
+        "Top fault domains:" if domains else "Fault domains: None",
+        *(f"  {item.label}: {item.status} ({item.score:.2f})" for item in domains[:5]),
+        f"Recommended: {recommendation.label} ({recommendation.option_id})"
+        if recommendation is not None else "Recommended: No eligible measurement",
+        *(f"Warning: {warning}" for warning in state.warnings),
+    ])
+
+
+def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
+    selector = BoardSelector(board_name=options.board, pcb_uuid=options.pcb_uuid)
+    ir, source = _load_ir_or_inspect(options.project_or_ir, selector, options.mode)
+    spec_path = options.spec.expanduser() if options.spec is not None else None
+    observations_path = options.observations.expanduser() if options.observations is not None else None
+    plan_path = options.dft_plan.expanduser() if export and options.dft_plan is not None else None
+    output = options.out.expanduser() if options.out is not None else None
+    if output is not None:
+        if output.is_dir():
+            raise ValueError("--out must be a file path")
+        for protected in (source, spec_path, observations_path, plan_path):
+            if protected is not None:
+                _validate_output_path(protected, output)
+
+    try:
+        spec = load_bringup_spec(spec_path) if spec_path is not None else None
+        observations = (load_observations(observations_path, expected_snapshot_id=ir.snapshot_id)
+                        if observations_path is not None else ())
+    except YAMLError as error:
+        raise ValueError(f"Invalid bring-up specification or observations: {error}") from error
+    state = diagnose_board(ir, spec=spec, observations=observations,
+                           completed_stages=tuple(options.completed_stage or ()))
+    if export:
+        if output is None:
+            raise ValueError("workbench export requires --out")
+        dft_plan = (DftPlanReport.model_validate_json(plan_path.read_text(encoding="utf-8-sig"))
+                    if plan_path is not None else None)
+        written = write_workbench_html(output, ir, state, dft_plan=dft_plan)
+        if options.json:
+            print(json.dumps({"output_path": str(written), "snapshot_id": ir.snapshot_id,
+                              "board_name": state.board_name,
+                              "power_safe_to_energize": state.power_safe_to_energize},
+                             ensure_ascii=False, indent=2))
+        else:
+            print(f"Workbench for {state.board_name}: {written}")
+        return 0
+
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    print(state.model_dump_json(indent=2) if options.json else _diagnosis_summary(state))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="boardbringup", description="BoardBringup board inspection")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -260,6 +350,12 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--out", type=Path, metavar="PATH", help="Write canonical CircuitIR JSON")
     dft = commands.add_parser("dft", help="Plan and verify design-for-test placements")
     _add_dft_commands(dft)
+    diagnose = commands.add_parser("diagnose", help="Evaluate the bring-up state for a project or CircuitIR")
+    _add_bringup_arguments(diagnose)
+    workbench = commands.add_parser("workbench", help="Build an offline board workbench")
+    workbench_commands = workbench.add_subparsers(dest="workbench_command", required=True)
+    export = workbench_commands.add_parser("export", help="Write a self-contained HTML workbench")
+    _add_bringup_arguments(export, export=True)
     arguments = sys.argv[1:] if argv is None else argv
     try:
         options = parser.parse_args(arguments)
@@ -284,6 +380,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report.available else 1
         if options.command == "dft":
             return _run_dft(options)
+        if options.command == "diagnose":
+            return _run_bringup(options)
+        if options.command == "workbench":
+            return _run_bringup(options, export=True)
         path = options.project_path.expanduser().resolve(strict=True)
         if options.out is not None:
             _validate_output_path(path, options.out)
