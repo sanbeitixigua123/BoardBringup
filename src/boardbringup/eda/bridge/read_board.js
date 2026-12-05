@@ -208,7 +208,10 @@ return (async () => {
         const fpObj = component.getState_Footprint?.();
         const otherProps = component.getState_OtherProperty?.();
         if (fpObj !== null && typeof fpObj === "object") {
-            opaqueRecords.push({id: `component-footprint:${id}`, footprint: stableValue(fpObj, `${id} footprint`)});
+            // Keep stable identity only; libraryUuid is synthesized for each staged copy.
+            const footprint = Object.fromEntries(["uuid", "name"]
+                .filter(key => fpObj[key] !== undefined).map(key => [key, fpObj[key]]));
+            opaqueRecords.push({id: `component-footprint:${id}`, footprint: stableValue(footprint, `${id} footprint`)});
         }
         if (otherProps !== undefined && otherProps !== null) {
             if (typeof otherProps !== "object" || Array.isArray(otherProps)) {
