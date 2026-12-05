@@ -1,0 +1,456 @@
+"""Official CLI adapter: isolated copies, validated responses and native operations."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TypeAlias
+
+from boardbringup.ir.models import BoardSelector, CircuitIR, FrozenModel, RawBoard
+from boardbringup.ir.normalize import normalize_raw_board
+
+from .ports import (
+    BackendCapabilities, DrcProfile, DrcReport, DrcViolation, EditorSession,
+    NetRef, RatlinePage, Readback, StagedProject, TestPointEntry, TestPointReport,
+    ValidatedWritePlan, WriteReceipt,
+)
+
+JsonValue: TypeAlias = (
+    str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
+)
+_BRIDGE = Path(__file__).parent / "bridge" / "read_board.js"
+
+
+class LcedaCliError(RuntimeError):
+    """Native command failed or returned an invalid/incomplete response."""
+
+
+class DoctorReport(FrozenModel):
+    available: bool
+    executable: str | None = None
+    version: str | None = None
+    errors: tuple[str, ...] = ()
+
+
+def discover_executable() -> Path | None:
+    """Discover without launching the editor; explicit overrides fail visibly."""
+
+    override = os.environ.get("LCEDA_PRO_BIN")
+    if override:
+        candidate = Path(override).expanduser()
+        if not candidate.is_file():
+            raise LcedaCliError(f"LCEDA_PRO_BIN is not a file: {candidate}")
+        return candidate.resolve()
+    for command in ("lceda-pro", "lceda-pro.exe"):
+        located = shutil.which(command)
+        if located:
+            return Path(located).resolve()
+    roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
+             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))]
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if local_appdata:
+        roots.extend([Path(local_appdata), Path(local_appdata) / "Programs"])
+    for root in roots:
+        for folder in ("JLCEDA-Pro", "JLCEDA Pro", "LCEDA-Pro", "EasyEDA-Pro"):
+            candidate = root / folder / "lceda-pro.exe"
+            if candidate.is_file():
+                return candidate.resolve()
+    return None
+
+
+def _json_value(value: object) -> JsonValue:
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise LcedaCliError("CLI JSON contains a non-finite number")
+        return value
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    if isinstance(value, dict):
+        result: dict[str, JsonValue] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise LcedaCliError("CLI JSON object keys must be strings")
+            result[key] = _json_value(item)
+        return result
+    raise LcedaCliError(f"Unsupported CLI JSON type: {type(value).__name__}")
+
+
+def _object(value: object, label: str) -> dict[str, JsonValue]:
+    converted = _json_value(value)
+    if not isinstance(converted, dict):
+        raise LcedaCliError(f"{label} must be a JSON object")
+    return converted
+
+
+def parse_cli_json(output: str) -> dict[str, JsonValue]:
+    """Find the largest outer object despite leading/trailing CLI log lines."""
+
+    decoder = json.JSONDecoder()
+    candidates: list[tuple[int, dict[str, JsonValue]]] = []
+    failures: list[str] = []
+    for position, character in enumerate(output):
+        if character != "{":
+            continue
+        try:
+            value, consumed = decoder.raw_decode(output[position:])
+        except json.JSONDecodeError as error:
+            failures.append(str(error))
+            continue
+        if isinstance(value, dict):
+            candidates.append((consumed, _object(value, "CLI response")))
+    if not candidates:
+        detail = failures[0] if failures else "No JSON object found"
+        raise LcedaCliError(f"Invalid CLI response: {detail}; output={output[-2000:]!r}")
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def _is_link(path: Path) -> bool:
+    """Detect Windows junctions too, including on supported Python 3.11."""
+
+    if path.is_symlink():
+        return True
+    if os.name == "nt" and path.exists():
+        attributes = path.stat(follow_symlinks=False).st_file_attributes
+        return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    return False
+
+
+def source_sha256(source: Path) -> str:
+    """Fingerprint file bytes or a deterministic tree, rejecting external links."""
+
+    source = Path(source)
+    if _is_link(source):
+        raise ValueError(f"Project symlinks are not supported: {source}")
+    if source.is_file():
+        with source.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    if not source.is_dir():
+        raise FileNotFoundError(f"Project does not exist: {source}")
+    digest = hashlib.sha256()
+    entries = sorted(source.rglob("*"), key=lambda entry: entry.relative_to(source).as_posix())
+    for entry in entries:
+        if _is_link(entry):
+            raise ValueError(f"Project links/junctions are not supported: {entry}")
+        relative = entry.relative_to(source).as_posix().encode("utf-8")
+        digest.update(b"D" if entry.is_dir() else b"F")
+        digest.update(len(relative).to_bytes(8, "big"))
+        digest.update(relative)
+        if entry.is_file():
+            with entry.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+        elif not entry.is_dir():
+            raise ValueError(f"Unsupported project entry: {entry}")
+    return digest.hexdigest()
+
+
+def stage_readonly_copy(
+    source: Path, selector: BoardSelector | None = None, *, base_dir: Path | None = None,
+) -> tuple[StagedProject, Callable[[], None]]:
+    """Stage a unique copy; the caller must close the session before cleanup."""
+
+    original = Path(source).expanduser()
+    if _is_link(original):
+        raise ValueError("Project symlinks/junctions are not supported")
+    original = original.resolve(strict=True)
+    fingerprint = source_sha256(original)
+    if base_dir is not None:
+        base_dir = Path(base_dir).resolve(strict=True)
+        if not base_dir.is_dir():
+            raise ValueError("Staging base_dir must be a directory")
+        if original.is_dir() and base_dir.is_relative_to(original):
+            raise ValueError("Staging directory must be outside the source project")
+    temporary = Path(tempfile.mkdtemp(prefix="bb_stage_", dir=base_dir))
+    staged_path = temporary / original.name
+
+    def cleanup() -> None:
+        try:
+            if source_sha256(original) != fingerprint:
+                raise LcedaCliError("Source project SHA256 changed during inspection")
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
+
+    try:
+        if original.is_dir():
+            shutil.copytree(original, staged_path)
+        else:
+            shutil.copy2(original, staged_path)
+        if source_sha256(staged_path) != fingerprint or source_sha256(original) != fingerprint:
+            raise LcedaCliError("Source changed or staged copy fingerprint does not match")
+        staged = StagedProject(source_path=original, staged_path=staged_path,
+                               source_sha256=fingerprint, selector=selector or BoardSelector())
+    except BaseException:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    return staged, cleanup
+
+
+class LcedaCliBackend:
+    """EDABackend implemented through the official executable, never a shell."""
+
+    def __init__(self, executable: str | Path | None = None, *, timeout_ms: int = 120_000) -> None:
+        if timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
+        self.executable = Path(executable) if executable is not None else discover_executable()
+        self.timeout_ms = timeout_ms
+        self._snapshots: dict[str, CircuitIR] = {}
+
+    def capabilities(self) -> BackendCapabilities:
+        return BackendCapabilities(read=True, save=True, paginated_ratlines=True,
+                                   detailed_drc=True, export_testpoints=True)
+
+    def _run(self, arguments: list[str]) -> subprocess.CompletedProcess[str]:
+        if self.executable is None:
+            raise LcedaCliError("lceda-pro was not found; set LCEDA_PRO_BIN to its executable")
+        try:
+            return subprocess.run(
+                [str(self.executable), *arguments], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=self.timeout_ms / 1000 + 30.0,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise LcedaCliError(f"lceda-pro {arguments[0]} failed: {error}") from error
+
+    def _command(self, arguments: list[str]) -> dict[str, JsonValue]:
+        process = self._run(arguments)
+        response = parse_cli_json(process.stdout + "\n" + process.stderr)
+        if process.returncode != 0 or response.get("ok") is not True:
+            raise LcedaCliError(
+                f"lceda-pro {arguments[0]} failed (exit={process.returncode}): "
+                f"{json.dumps(response, ensure_ascii=False)}"
+            )
+        return response
+
+    def doctor(self) -> DoctorReport:
+        if self.executable is None:
+            return DoctorReport(available=False, errors=("lceda-pro executable was not found",))
+        try:
+            process = self._run(["--help"])
+            lines = [line.strip() for line in process.stdout.splitlines() if line.strip()]
+            if process.returncode != 0 or not lines:
+                raise LcedaCliError(f"--help failed (exit={process.returncode}): {process.stderr}")
+            version = lines[0]
+            if not version.startswith(("JLCEDA Pro ", "LCEDA Pro ", "EasyEDA Pro ")):
+                raise LcedaCliError(f"Unrecognized CLI help banner: {version}")
+            return DoctorReport(available=True, executable=str(self.executable), version=version)
+        except LcedaCliError as error:
+            return DoctorReport(available=False, executable=str(self.executable), errors=(str(error),))
+
+    def session_list(self) -> dict[str, JsonValue]:
+        return self._command(["session", "list"])
+
+    def open(self, project: StagedProject, *, writable: bool = False) -> EditorSession:
+        if project.source_path.resolve() == project.staged_path.resolve():
+            raise LcedaCliError("Refusing to open the source project directly")
+        if project.staged_path.resolve().is_relative_to(project.source_path.resolve()):
+            raise LcedaCliError("Staged copy must be outside the source project")
+        if source_sha256(project.source_path) != project.source_sha256:
+            raise LcedaCliError("Source project SHA256 no longer matches staging evidence")
+        response = self._command(["open", "--path", str(project.staged_path), "--headless"])
+        value = _object(response.get("value"), "open value")
+        session_id = value.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise LcedaCliError("open succeeded without value.sessionId")
+        return EditorSession(session_id=session_id, project=project, writable=writable,
+                             pcb_uuid=project.selector.pcb_uuid)
+
+    def _invoke(
+        self, session: EditorSession, operation: str, arguments: Mapping[str, JsonValue] | None = None,
+    ) -> JsonValue:
+        if not _BRIDGE.is_file():
+            raise LcedaCliError(f"Packaged CLI bridge is missing: {_BRIDGE}")
+        selector = session.project.selector
+        snapshot = self._snapshots.get(session.session_id)
+        payload: dict[str, JsonValue] = {
+            "operation": operation, "pcbUuid": session.pcb_uuid or selector.pcb_uuid or
+            (snapshot.pcb_uuid if snapshot is not None else None),
+            "pcbName": selector.board_name,
+        }
+        if arguments:
+            payload.update(arguments)
+        response = self._command([
+            "invoke", "--session", session.session_id, "--ext-uuid", "eda",
+            "--code-file", str(_BRIDGE), "--args",
+            json.dumps(payload, ensure_ascii=False, allow_nan=False),
+            "--timeout", str(self.timeout_ms),
+        ])
+        if "value" not in response:
+            raise LcedaCliError("invoke response has no value key")
+        return response["value"]
+
+    def read_board(self, session: EditorSession) -> RawBoard:
+        payload = _object(self._invoke(session, "read_board"), "board snapshot")
+        raw = RawBoard.model_validate({**payload, "source_path": session.project.source_path})
+        if raw.source_kind != "online_cli" or raw.completeness != "full":
+            raise LcedaCliError("Online bridge did not return a complete online_cli snapshot")
+        selected = session.pcb_uuid or session.project.selector.pcb_uuid
+        if selected is not None and raw.pcb_uuid != selected:
+            raise LcedaCliError("Online bridge returned a different PCB UUID")
+        if session.project.selector.board_name is not None and raw.board_name != session.project.selector.board_name:
+            raise LcedaCliError("Online bridge returned a different board name")
+        self._snapshots[session.session_id] = normalize_raw_board(raw)
+        return raw
+
+    def close_destroy(self, session: EditorSession) -> None:
+        failure: Exception | None = None
+        try:
+            response = self._command(["session", "close", "--session", session.session_id, "--destroy"])
+            if response.get("value") is False:
+                raise LcedaCliError("Session close returned boolean false")
+        except Exception as error:
+            failure = error
+            raise
+        finally:
+            self._snapshots.pop(session.session_id, None)
+            if failure is not None:
+                try:
+                    self.abort(session)
+                except Exception as abort_error:
+                    raise LcedaCliError(
+                        f"Session close failed: {failure}; abort also failed: {abort_error}"
+                    ) from abort_error
+
+    def abort(self, session: EditorSession) -> None:
+        try:
+            response = self._command(["session", "abort", "--session", session.session_id])
+            if response.get("value") is False:
+                raise LcedaCliError("Session abort returned boolean false")
+        finally:
+            self._snapshots.pop(session.session_id, None)
+
+    def apply(self, session: EditorSession, plan: ValidatedWritePlan) -> WriteReceipt:
+        raise NotImplementedError("Native testpoint/branch writes are deferred to Phase 2")
+
+    def readback(self, session: EditorSession, receipt: WriteReceipt) -> Readback:
+        raise NotImplementedError("Persistent write receipt readback is deferred to Phase 2")
+
+    def save(self, session: EditorSession) -> bool:
+        if not session.writable:
+            raise LcedaCliError("Saving a read-only inspection session is prohibited")
+        value = self._invoke(session, "save")
+        if value is not True:
+            raise LcedaCliError("pcb_Document.save() did not return boolean true")
+        return True
+
+    def ratline_page(self, session: EditorSession, net: NetRef, cursor: str | None) -> RatlinePage:
+        snapshot = self._snapshots.get(session.session_id)
+        if snapshot is None or snapshot.snapshot_id != net.snapshot_id:
+            raise LcedaCliError("Network reference is not bound to this session's current snapshot")
+        matching = [item for item in snapshot.nets if item.name == net.name]
+        if not matching or (net.id is not None and matching[0].id != net.id):
+            raise LcedaCliError("Network reference does not exist in the current snapshot")
+        value = _object(self._invoke(session, "ratline_page", {"net": net.name, "cursor": cursor}),
+                        "ratline page")
+        page = RatlinePage.model_validate({**value, "net": net})
+        for item in page.ratlines:
+            if item.net != net.name:
+                raise LcedaCliError("Ratline page contains a different network")
+        if page.errors or (not page.complete and (page.next_cursor is None or page.next_cursor == cursor)):
+            raise LcedaCliError("Incomplete ratline page without a progressing cursor")
+        if page.complete and page.next_cursor is not None:
+            raise LcedaCliError("Ratline completion conflicts with a remaining cursor")
+        return page
+
+    def detailed_drc(self, session: EditorSession, profile: DrcProfile) -> DrcReport:
+        try:
+            value = _object(self._invoke(session, "detailed_drc", {
+                "profile": {"ruleIds": list(profile.rule_ids)} if profile.rule_ids else {},
+            }), "detailed DRC result")
+            status = value.get("status")
+            if value.get("complete") is False or value.get("code") == "INCOMPLETE_RESULT":
+                status = "INCOMPLETE_RESULT"
+            if status not in ("COMPLETE", "INCOMPLETE_RESULT", "RULE_ERROR"):
+                raise LcedaCliError("Detailed DRC has no explicit recognized completion status")
+            violations_value = value.get("violations")
+            checked = value.get("checked_rule_ids", value.get("checkedRuleIds"))
+            errors = value.get("errors", [])
+            if not isinstance(violations_value, list) or not isinstance(checked, list):
+                raise LcedaCliError("Detailed DRC omitted violations or checked rule IDs")
+            violations: list[DrcViolation] = []
+            for item in violations_value:
+                record = _object(item, "DRC violation")
+                violations.append(DrcViolation.model_validate({
+                    "id": record.get("id"), "rule_id": record.get("rule_id", record.get("ruleId")),
+                    "message": record.get("message"),
+                    "object_ids": record.get("object_ids", record.get("objectIds", [])),
+                    "net_names": record.get("net_names", record.get("netNames", [])),
+                    "severity": record.get("severity", "error"),
+                }))
+            report = DrcReport.model_validate({"status": status, "violations": violations,
+                                              "checked_rule_ids": checked, "errors": errors})
+            missing = sorted(set(profile.rule_ids).difference(report.checked_rule_ids))
+            if missing:
+                return DrcReport(status="INCOMPLETE_RESULT", violations=report.violations,
+                                 checked_rule_ids=report.checked_rule_ids,
+                                 errors=(*report.errors, f"Requested DRC rules were not checked: {missing}"))
+            return report
+        except (LcedaCliError, ValueError, TypeError) as error:
+            status = "INCOMPLETE_RESULT" if "INCOMPLETE_RESULT" in str(error) else "RULE_ERROR"
+            return DrcReport(status=status, errors=(str(error),))
+
+    def export_testpoints(self, session: EditorSession) -> TestPointReport:
+        try:
+            value = _object(self._invoke(session, "export_testpoints"), "testpoint export")
+            text = value.get("csv")
+            if not isinstance(text, str) or not text.strip():
+                raise LcedaCliError("Testpoint export has no CSV text")
+            reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), strict=True)
+            if not reader.fieldnames:
+                raise LcedaCliError("Testpoint export has no CSV header")
+            aliases = {"padid": "pad_id", "primitiveid": "pad_id", "netname": "net",
+                       "network": "net", "side": "layer", "designator": "name", "testpoint": "name"}
+            headers = {header: aliases.get(header.strip().lower().replace("_", "").replace(" ", ""),
+                                          header.strip().lower()) for header in reader.fieldnames}
+            normalized_headers = set(headers.values())
+            if len(normalized_headers) != len(reader.fieldnames):
+                raise LcedaCliError("Testpoint CSV contains duplicate/ambiguous column headers")
+            if not {"net", "layer", "x", "y"}.issubset(normalized_headers):
+                raise LcedaCliError(f"Unsupported testpoint CSV header: {reader.fieldnames}")
+            snapshot = self._snapshots.get(session.session_id)
+            if snapshot is None:
+                snapshot = normalize_raw_board(self.read_board(session))
+            entries: list[TestPointEntry] = []
+            seen: set[str] = set()
+            for row in reader:
+                record: dict[str, str] = {}
+                for header, item in row.items():
+                    if header is None or not isinstance(item, str):
+                        raise LcedaCliError("Malformed testpoint CSV row")
+                    record[headers[header]] = item.strip()
+                layer = {"1": "TopLayer", "2": "BottomLayer", "Top": "TopLayer",
+                         "Bottom": "BottomLayer"}.get(record["layer"], record["layer"])
+                x, y = float(record["x"]), float(record["y"])
+                pad_id = record.get("pad_id")
+                matches = [pad for pad in snapshot.pads if pad.pad_type == "TEST" and
+                           pad.net == record["net"] and pad.layer == layer and
+                           math.isclose(pad.x, x, abs_tol=0.0001, rel_tol=0) and
+                           math.isclose(pad.y, y, abs_tol=0.0001, rel_tol=0) and
+                           (pad_id is None or pad.id == pad_id)]
+                if len(matches) != 1:
+                    raise LcedaCliError("CSV testpoint cannot be uniquely bound to a snapshot TEST pad in mil")
+                entry = TestPointEntry(pad_id=matches[0].id, net=record["net"], layer=layer,
+                                       x=x, y=y, name=record.get("name"))
+                if entry.pad_id in seen:
+                    raise LcedaCliError(f"Duplicate exported TEST pad: {entry.pad_id}")
+                seen.add(entry.pad_id)
+                entries.append(entry)
+            expected = {point.pad_id for point in snapshot.testpoints}
+            if seen != expected:
+                raise LcedaCliError("CSV export does not contain every snapshot testpoint")
+            return TestPointReport(entries=tuple(sorted(entries, key=lambda entry: entry.pad_id)), complete=True)
+        except (LcedaCliError, ValueError, TypeError, csv.Error) as error:
+            return TestPointReport(complete=False, errors=(str(error),))
+
+
+__all__ = ["DoctorReport", "LcedaCliBackend", "LcedaCliError", "discover_executable",
+           "parse_cli_json", "source_sha256", "stage_readonly_copy"]
