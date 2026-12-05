@@ -807,6 +807,51 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         self.assertFalse(temporary.exists())
         self.assertEqual(source_sha256(source), fingerprint)
 
+    def test_open_target_and_writable_staging_preserve_eprj3_projects(self) -> None:
+        staging = self.root / "staging"
+        staging.mkdir()
+        project = self.root / "ManifestProject"
+        pcb_dir = project / "pcb"
+        pcb_dir.mkdir(parents=True)
+        manifest = project / f"{project.name}.eprj3"
+        manifest.write_text(
+            json.dumps({"name": project.name, "format": "folder"}), encoding="utf-8",
+        )
+        board = pcb_dir / "Board1.epcb2"
+        board.write_text('{"type":"DOCHEAD"}||{"docType":"PCB"}\n', encoding="utf-8")
+        fingerprint = source_sha256(project)
+        board_bytes = board.read_bytes()
+
+        self.assertEqual(lceda_cli._resolve_open_target(project), manifest)
+        self.assertEqual(lceda_cli._resolve_open_target(manifest), manifest)
+        self.assertEqual(lceda_cli._resolve_open_target(pcb_dir), pcb_dir)
+
+        staged, cleanup = stage_writable_copy(manifest, base_dir=staging)
+        try:
+            self.assertEqual(staged.source_path, project.resolve())
+            self.assertTrue(staged.staged_path.is_dir())
+            self.assertEqual(staged.staged_path.name, project.name)
+            self.assertNotEqual(staged.staged_path, project.resolve())
+            self.assertTrue((staged.staged_path / f"{project.name}.eprj3").is_file())
+            self.assertEqual(
+                (staged.staged_path / "pcb" / "Board1.epcb2").read_bytes(),
+                board.read_bytes(),
+            )
+            self.assertEqual(staged.source_sha256, fingerprint)
+            self.assertEqual(source_sha256(staged.staged_path), fingerprint)
+            self.assertEqual(
+                lceda_cli._resolve_open_target(staged.staged_path),
+                staged.staged_path / f"{project.name}.eprj3",
+            )
+            temporary = staged.staged_path.parent
+            staged.staged_path.joinpath("pcb", "Board1.epcb2").write_bytes(b"edited copy")
+        finally:
+            warnings = cleanup()
+        self.assertEqual(warnings, ())
+        self.assertFalse(temporary.exists())
+        self.assertEqual(source_sha256(project), fingerprint)
+        self.assertEqual(board.read_bytes(), board_bytes)
+
     def test_stage_writable_copy_detects_source_tampering_during_cleanup(self) -> None:
         staging = self.root / "staging"
         staging.mkdir()

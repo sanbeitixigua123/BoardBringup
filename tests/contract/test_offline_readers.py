@@ -259,6 +259,152 @@ class Eprj2ReaderContractTest(unittest.TestCase):
             read_project(unsupported, BoardSelector())
 
 
+_MANIFEST_EPCB2_LINES = [
+    '{"type":"LAYER","ticket":1,"id":"[\\"LAYER\\",1]"}'
+    '||{"layerId":1,"layerName":"Top Layer"}|',
+    '{"type":"NET","ticket":2,"id":"[\\"NET\\",\\"VCC\\"]"}'
+    '||{"name":"VCC","netType":null}|',
+    '{"type":"PAD","ticket":3,"id":"pad-main-1"}'
+    '||{"layer":"TopLayer","net":"VCC","x":100,"y":200,"width":20,"height":20,'
+    '"pad_type":"TEST"}|',
+    '{"type":"LINE","ticket":4,"id":"line-main-1"}'
+    '||{"layer":"TopLayer","net":"VCC","start":[100,200],"end":[300,200],'
+    '"width":6}|',
+    '{"type":"POLY","ticket":5,"id":"poly-main-1"}'
+    '||{"layerId":11,"width":10,"path":[0,0,"L",0,800,1000,800]}|',
+    '{"type":"REGION","ticket":6,"id":"region-main-1"}'
+    '||{"layerId":11,"path":[0,0,"L"]}|',
+]
+
+
+def _build_manifest_project(root: Path) -> tuple[Path, Path, Path]:
+    """Create ``<Proj>/<Proj>.eprj3`` plus a native pipe-delimited ``.epcb2``."""
+
+    project = root / "SelfContained"
+    pcb_dir = project / "pcb"
+    pcb_dir.mkdir(parents=True)
+    manifest = project / f"{project.name}.eprj3"
+    manifest.write_text(
+        json.dumps(
+            {
+                "name": project.name,
+                "format": "folder",
+                "unit": "mil",
+                "profile": {
+                    "pcbs": {
+                        "pcb-main": {
+                            "uuid": "pcb-main",
+                            "title": "MainBoard",
+                            "path": "pcb/MainBoard.epcb2",
+                        },
+                    },
+                },
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    pcb = pcb_dir / "MainBoard.epcb2"
+    pcb.write_text("\n".join(_MANIFEST_EPCB2_LINES) + "\n", encoding="utf-8")
+    return project, manifest, pcb
+
+
+class Eprj3ManifestContractTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.root = Path(self.tempdir.name)
+        self.project, self.manifest, self.pcb = _build_manifest_project(self.root)
+        self.selector = BoardSelector(pcb_uuid="pcb-main", board_name="MainBoard")
+
+    def test_native_manifest_reads_via_directory_and_manifest_path(self) -> None:
+        by_directory = read_project(self.project, self.selector)
+        by_manifest = read_project(self.manifest, self.selector)
+
+        self.assertEqual(by_directory, by_manifest)
+        self.assertEqual(by_directory.board_name, "MainBoard")
+        self.assertEqual(by_directory.pcb_uuid, "pcb-main")
+        self.assertEqual(by_directory.source_kind, "offline_eprj3")
+        self.assertEqual(by_directory.completeness, "partial")
+        self.assertEqual(by_directory.unit, "mil")
+        self.assertEqual({net.name for net in by_directory.nets}, {"VCC"})
+
+        pads = {pad.id: pad for pad in by_directory.pads}
+        self.assertEqual(set(pads), {"pad-main-1"})
+        self.assertEqual((pads["pad-main-1"].x, pads["pad-main-1"].y), (100.0, 200.0))
+        self.assertEqual(pads["pad-main-1"].pad_type, "TEST")
+        tracks = {track.id: track for track in by_directory.tracks}
+        self.assertEqual(set(tracks), {"line-main-1"})
+        self.assertEqual(tracks["line-main-1"].start, (100.0, 200.0))
+        self.assertEqual(tracks["line-main-1"].end, (300.0, 200.0))
+
+        directory_ir = normalize_raw_board(by_directory)
+        manifest_ir = normalize_raw_board(by_manifest)
+        self.assertEqual(directory_ir.snapshot_id, manifest_ir.snapshot_id)
+        self.assertEqual(directory_ir.model_dump(), manifest_ir.model_dump())
+
+    def test_native_manifest_preserves_layer_poly_and_region_records(self) -> None:
+        raw = read_project(self.manifest, self.selector)
+        records = {record["id"]: record for record in raw.opaque_records}
+        prefix = "pcb/MainBoard.epcb2:"
+        for line in (1, 5, 6):
+            with self.subTest(line=line):
+                record = records[f"{prefix}{line}"]
+                self.assertEqual(record["reason"], "unrecognized_record_type")
+                self.assertEqual(record["raw"], _MANIFEST_EPCB2_LINES[line - 1])
+        self.assertTrue(any(
+            "Preserved 3 unrecognized or partially parsed records" in warning
+            for warning in raw.warnings
+        ))
+
+    def test_native_manifest_still_rejects_mismatched_selectors(self) -> None:
+        for selector in (
+            BoardSelector(board_name="MissingBoard"),
+            BoardSelector(pcb_uuid="pcb-missing"),
+            BoardSelector(pcb_uuid="pcb-main", board_name="OtherBoard"),
+        ):
+            with self.subTest(selector=selector), self.assertRaises(ValueError):
+                read_project(self.manifest, selector)
+
+
+class Eprj3ExampleProjectContractTest(unittest.TestCase):
+    """The checked-in ``examples/boards/BoardA_L3`` project is a real fixture."""
+
+    def setUp(self) -> None:
+        self.project = Path(__file__).resolve().parents[2] / "examples" / "boards" / "BoardA_L3"
+        self.manifest = self.project / "BoardA_L3.eprj3"
+        self.selector = BoardSelector(
+            pcb_uuid="643b4f08b0953315", board_name="PCB1",
+        )
+
+    def test_example_project_reads_identically_from_directory_and_manifest(self) -> None:
+        by_directory = read_project(self.project, self.selector)
+        by_manifest = read_project(self.manifest, self.selector)
+
+        self.assertEqual(by_directory, by_manifest)
+        self.assertEqual(by_directory.board_name, "PCB1")
+        self.assertEqual(by_directory.pcb_uuid, "643b4f08b0953315")
+        self.assertEqual(by_directory.unit, "mil")
+        self.assertTrue(by_directory.opaque_records)
+        files = next(
+            record for record in by_directory.opaque_records
+            if record.get("kind") == "files"
+        )
+        self.assertEqual(files["pcbs"], ["pcb/PCB1.epcb2"])
+        selection = next(
+            record for record in by_directory.opaque_records
+            if record.get("kind") == "selection"
+        )
+        self.assertEqual(selection["file"], "pcb/PCB1.epcb2")
+        self.assertTrue(any(
+            record.get("kind") == "project_json" for record in by_directory.opaque_records
+        ))
+        self.assertEqual(
+            normalize_raw_board(by_directory).snapshot_id,
+            normalize_raw_board(by_manifest).snapshot_id,
+        )
+
+
 class Eprj3ReaderContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory()
