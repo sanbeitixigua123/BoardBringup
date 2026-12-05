@@ -123,6 +123,8 @@ def _write_collisions(
         return ("BOARD_OUTLINE_UNAVAILABLE",)
     if write.nets != (net,) or len(write.testpoints) != 1 or write.snapshot_id != ir.snapshot_id:
         raise ValueError("A selected write strategy must produce exactly one bound network and TEST pad")
+    if write.pad_diameter_mil != index.config.pad_diameter_mil:
+        raise ValueError("TEST pad diameter differs from the validated geometry contract")
     point = write.testpoints[0]
     if point.net != net.name or point.layer != "TopLayer" or (point.x, point.y) != (candidate.x, candidate.y):
         raise ValueError("Write point differs from its selected candidate")
@@ -168,7 +170,10 @@ def _write_collisions(
     if index.config.require_silkscreen and len(write.silkscreen) != 1:
         reasons.append("SILKSCREEN_COLLISION")
     local = index.fork()
-    reserve_write_plan(local, make_write_plan(ir.snapshot_id, (net,), (point,), (track,), (), write.evidence_ids))
+    reserve_write_plan(local, make_write_plan(
+        ir.snapshot_id, (net,), (point,), (track,), (), write.evidence_ids,
+        pad_diameter_mil=write.pad_diameter_mil,
+    ))
     for silk in write.silkscreen:
         if silk.layer != "TopSilkscreen" or silk.height != index.config.silk_height_mil:
             raise ValueError("Silkscreen differs from the validated geometry contract")
@@ -267,7 +272,7 @@ def plan_dft(
                         raise ValueError("L0 candidate has no bound native testpoint")
                     elif level == "L1" and not any(
                         pad.net == name and pad.id in candidate.object_ids and pad.pad_type.upper() != "TEST"
-                        and pad.exposed is not False and _matches_side(pad.layer, side)
+                        and pad.exposed is True and _matches_side(pad.layer, side)
                         and (pad.hole_diameter > 0 or max(pad.width, pad.height) >= geometry.min_exposed_pad_size_mil)
                         and pad.layer == candidate.layer and (pad.x, pad.y) == (candidate.x, candidate.y)
                         for pad in ir.pads
@@ -306,6 +311,7 @@ def plan_dft(
         tuple(track for write in writes for track in write.tracks),
         tuple(silk for write in writes for silk in write.silkscreen),
         tuple(item for write in writes for item in write.evidence_ids),
+        pad_diameter_mil=geometry.pad_diameter_mil,
     ) if writes else None
     if ir.completeness == "partial":
         report_warnings.add("Partial snapshot: reuse is available; new copper writes are refused")

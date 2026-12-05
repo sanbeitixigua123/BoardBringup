@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TypeAlias
+from typing import TypeAlias, TypeVar
 
 from boardbringup.ir.models import (
     BoardSelector, CircuitIR, FrozenModel, IrPad, IrTestPoint, IrTrack, RawBoard,
@@ -33,6 +33,8 @@ JsonValue: TypeAlias = (
     str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 )
 _BRIDGE = Path(__file__).parent / "bridge" / "read_board.js"
+_MAX_PRIMITIVE_ARGS_LENGTH = 8000
+_PrimitiveRequest = TypeVar("_PrimitiveRequest", ValidatedWritePlan, WriteReceipt)
 
 
 class LcedaCliError(RuntimeError):
@@ -51,6 +53,7 @@ class _NativeWriteResult(FrozenModel):
     testpoints: tuple[IrTestPoint, ...]
     tracks: tuple[IrTrack, ...]
     silkscreen: tuple[SilkscreenWrite, ...]
+    pads: tuple[IrPad, ...] | None = None
 
 
 def _layer_id(value: str) -> int:
@@ -85,8 +88,9 @@ def _testpoint_matches(actual: IrTestPoint, expected: IrTestPoint) -> bool:
             _near_point((actual.x, actual.y), (expected.x, expected.y)))
 
 
-def _pad_matches(actual: IrPad, expected: IrTestPoint) -> bool:
+def _pad_matches(actual: IrPad, expected: IrTestPoint, pad_diameter_mil: float) -> bool:
     return (actual.pad_type == "TEST" and actual.hole_diameter == 0 and
+            abs(actual.width - pad_diameter_mil) <= 0.11 and abs(actual.height - pad_diameter_mil) <= 0.11 and
             actual.net == expected.net and actual.layer == _canonical_layer(expected.layer) and
             _near_point((actual.x, actual.y), (expected.x, expected.y)))
 
@@ -204,12 +208,12 @@ def _native_drc_report(value: dict[str, JsonValue]) -> DrcReport:
         occurrences[digest] = occurrence + 1
         message = record.get("message")
         severity = record.get("severity")
-        violations.append(DrcViolation(
-            id=f"native-drc:{digest}:{occurrence}", rule_id=rule,
-            message=message if isinstance(message, str) and message else encoded,
-            object_ids=tuple(object_ids),
-            severity="warning" if isinstance(severity, str) and severity.lower() == "warning" else "error",
-        ))
+        violations.append(DrcViolation.model_validate({
+            "id": f"native-drc:{digest}:{occurrence}", "rule_id": rule,
+            "message": message if isinstance(message, str) and message else encoded,
+            "object_ids": object_ids, "net_names": record.get("net_names", record.get("netNames", [])),
+            "severity": "warning" if isinstance(severity, str) and severity.lower() == "warning" else "error",
+        }))
     return DrcReport.model_validate({
         "status": "COMPLETE", "violations": violations,
         "checked_rule_ids": value.get("checked_rule_ids", value.get("checkedRuleIds", [])),
@@ -479,11 +483,9 @@ class LcedaCliBackend:
         return EditorSession(session_id=session_id, project=project, writable=writable,
                              pcb_uuid=project.selector.pcb_uuid)
 
-    def _invoke(
-        self, session: EditorSession, operation: str, arguments: Mapping[str, JsonValue] | None = None,
-    ) -> JsonValue:
-        if not _BRIDGE.is_file():
-            raise LcedaCliError(f"Packaged CLI bridge is missing: {_BRIDGE}")
+    def _invoke_args_json(
+        self, session: EditorSession, operation: str, arguments: Mapping[str, JsonValue] | None,
+    ) -> str:
         selector = session.project.selector
         snapshot = self._snapshots.get(session.session_id)
         payload: dict[str, JsonValue] = {
@@ -493,15 +495,64 @@ class LcedaCliBackend:
         }
         if arguments:
             payload.update(arguments)
+        return json.dumps(payload, ensure_ascii=False, allow_nan=False)
+
+    def _invoke(
+        self, session: EditorSession, operation: str, arguments: Mapping[str, JsonValue] | None = None,
+    ) -> JsonValue:
+        if not _BRIDGE.is_file():
+            raise LcedaCliError(f"Packaged CLI bridge is missing: {_BRIDGE}")
         response = self._command([
             "invoke", "--session", session.session_id, "--ext-uuid", "eda",
             "--code-file", str(_BRIDGE), "--args",
-            json.dumps(payload, ensure_ascii=False, allow_nan=False),
+            self._invoke_args_json(session, operation, arguments),
             "--timeout", str(self.timeout_ms),
         ])
         if "value" not in response:
             raise LcedaCliError("invoke response has no value key")
         return response["value"]
+
+    def _primitive_batches(
+        self, session: EditorSession, operation: str, key: str, request: _PrimitiveRequest,
+        extra: Mapping[str, JsonValue] | None = None,
+    ) -> list[tuple[_PrimitiveRequest, dict[str, JsonValue]]]:
+        def arguments(batch: _PrimitiveRequest, *, compact: bool = False) -> dict[str, JsonValue]:
+            # These fields are validated on the full request and retained in the receipt.
+            # Native calls only need the identities and dimensions of their own primitives.
+            exclude = {"nets", "evidence_ids", "created_ids"} if compact else None
+            wire = _object(batch.model_dump(mode="json", exclude=exclude), key)
+            return {**(extra or {}), key: wire}
+
+        def fits(args: dict[str, JsonValue]) -> bool:
+            # The Windows command line counts UTF-16 code units, including non-BMP text.
+            size = len(self._invoke_args_json(session, operation, args).encode("utf-16-le")) // 2
+            return size <= _MAX_PRIMITIVE_ARGS_LENGTH
+
+        args = arguments(request)
+        if fits(args):
+            return [(request, args)]
+
+        batches: list[tuple[_PrimitiveRequest, dict[str, JsonValue]]] = []
+        empty = request.model_copy(update={"testpoints": (), "tracks": (), "silkscreen": ()})
+        # Keep the full request intact in memory, and complete tracks before pads and labels.
+        for field, records in (("tracks", request.tracks), ("testpoints", request.testpoints),
+                               ("silkscreen", request.silkscreen)):
+            start = 0
+            previous: tuple[_PrimitiveRequest, dict[str, JsonValue]] | None = None
+            for end in range(1, len(records) + 1):
+                batch = empty.model_copy(update={field: records[start:end]})
+                args = arguments(batch, compact=True)
+                if not fits(args) and previous is not None:
+                    batches.append(previous)
+                    start = end - 1
+                    batch = empty.model_copy(update={field: records[start:end]})
+                    args = arguments(batch, compact=True)
+                if not fits(args):
+                    raise LcedaCliError(f"One {field} primitive exceeds the {_MAX_PRIMITIVE_ARGS_LENGTH}-character --args limit")
+                previous = (batch, args)
+            if previous is not None:
+                batches.append(previous)
+        return batches
 
     def read_board(self, session: EditorSession) -> RawBoard:
         payload = _object(self._invoke(session, "read_board"), "board snapshot")
@@ -547,6 +598,8 @@ class LcedaCliBackend:
             self._dirty_sessions.discard(session.session_id)
 
     def apply(self, session: EditorSession, plan: ValidatedWritePlan) -> WriteReceipt:
+        if session.session_id in self._dirty_sessions:
+            raise LcedaCliError("Session snapshot is stale after writes; call read_board() before applying another plan")
         if not session.writable:
             raise LcedaCliError("Writing to a read-only inspection session is prohibited")
         snapshot = self._snapshots.get(session.session_id)
@@ -567,10 +620,29 @@ class LcedaCliBackend:
         for primitive in (*plan.testpoints, *plan.tracks, *plan.silkscreen):
             _layer_id(primitive.layer)
 
+        batches = self._primitive_batches(session, "apply_write_plan", "plan", plan,
+                                         {"padDiameterMil": plan.pad_diameter_mil})
+        occupied_ids = {item.id for item in (*snapshot.pads, *snapshot.tracks, *snapshot.vias,
+                                             *snapshot.components, *snapshot.pours, *snapshot.poured_regions,
+                                             *snapshot.fills, *snapshot.regions)}
+        occupied_ids.update(record["id"].removeprefix("string:") for record in snapshot.opaque_records
+                            if record.get("kind") == "string" and isinstance(record.get("id"), str))
         self._dirty_sessions.add(session.session_id)
-        value = _object(self._invoke(session, "apply_write_plan", {
-            "plan": _object(plan.model_dump(mode="json"), "write plan"),
-        }), "native write result")
+        results = [self._apply_batch(session, batch, args, occupied_ids) for batch, args in batches]
+        return WriteReceipt(plan_id=plan.plan_id, snapshot_id=plan.snapshot_id,
+                            created_ids=tuple(identity for result in results for identity in result.created_ids),
+                            testpoints=tuple(point for result in results for point in result.testpoints),
+                            tracks=tuple(track for result in results for track in result.tracks),
+                            silkscreen=tuple(silk for result in results for silk in result.silkscreen),
+                            evidence_ids=plan.evidence_ids, pad_diameter_mil=plan.pad_diameter_mil)
+
+    def _apply_batch(
+        self, session: EditorSession, plan: ValidatedWritePlan, args: dict[str, JsonValue],
+        occupied_ids: set[str],
+    ) -> _NativeWriteResult:
+        value = _object(self._invoke(session, "apply_write_plan", args), "native write result")
+        if "pads" in value and not isinstance(value["pads"], list):
+            raise LcedaCliError("Native write result pads must be an array when provided")
         for field in ("created_ids", "testpoints", "tracks", "silkscreen"):
             if not isinstance(value.get(field), list):
                 raise LcedaCliError(f"Native write result omitted the {field} array")
@@ -585,6 +657,14 @@ class LcedaCliBackend:
             if (not actual_tp.pad_id or actual_tp.id != f"tp:{actual_tp.pad_id}" or
                     not _testpoint_matches(actual_tp, expected_tp)):
                 raise LcedaCliError(f"Native TEST pad does not match the plan: {actual_tp.id}")
+        if result.pads is not None:
+            pads = {pad.id: pad for pad in result.pads}
+            expected_pad_ids = {point.pad_id for point in result.testpoints}
+            if len(result.pads) != len(pads) or pads.keys() != expected_pad_ids:
+                raise LcedaCliError("Native created pad identities do not match the testpoints")
+            for actual_tp, expected_tp in zip(result.testpoints, plan.testpoints, strict=True):
+                if not _pad_matches(pads[actual_tp.pad_id], expected_tp, plan.pad_diameter_mil):
+                    raise LcedaCliError(f"Native created pad geometry does not match the plan: {actual_tp.pad_id}")
         for actual_track, expected_track in zip(result.tracks, plan.tracks, strict=True):
             if not _track_matches(actual_track, expected_track):
                 raise LcedaCliError(f"Native track does not match the plan: {actual_track.id}")
@@ -593,17 +673,12 @@ class LcedaCliBackend:
                 raise LcedaCliError(f"Native silkscreen does not match the plan: {actual_silk.id}")
         primitive_ids = (*[point.pad_id for point in result.testpoints],
                          *[track.id for track in result.tracks], *[silk.id for silk in result.silkscreen])
-        existing_ids = {primitive.id for primitive in (*snapshot.pads, *snapshot.tracks, *snapshot.vias,
-                                                       *snapshot.components, *snapshot.pours,
-                                                       *snapshot.poured_regions, *snapshot.fills,
-                                                       *snapshot.regions)}
         if (len(result.created_ids) != len(primitive_ids) or
                 len(set(primitive_ids)) != len(primitive_ids) or
-                set(result.created_ids) != set(primitive_ids) or existing_ids.intersection(primitive_ids)):
-            raise LcedaCliError("Native write identities are missing, duplicated, or collide with the snapshot")
-        return WriteReceipt(plan_id=plan.plan_id, snapshot_id=plan.snapshot_id,
-                            created_ids=result.created_ids, testpoints=result.testpoints,
-                            tracks=result.tracks, silkscreen=result.silkscreen, evidence_ids=plan.evidence_ids)
+                set(result.created_ids) != set(primitive_ids) or occupied_ids.intersection(primitive_ids)):
+            raise LcedaCliError("Native write identities are missing, duplicated, or collide with the snapshot or another batch")
+        occupied_ids.update(primitive_ids)
+        return result
 
     def readback(self, session: EditorSession, receipt: WriteReceipt) -> Readback:
         # A reopened copy has a new snapshot. The saved native identities in the
@@ -613,76 +688,90 @@ class LcedaCliBackend:
         try:
             if not expected_ids or len(set(expected_ids)) != len(expected_ids):
                 raise LcedaCliError("Readback receipt has no primitives or has duplicate native identities")
-            value = _object(self._invoke(session, "readback_receipt", {
-                "receipt": _object(receipt.model_dump(mode="json"), "write receipt"),
-            }), "native receipt readback")
-            for field in ("pads", "testpoints", "tracks", "silkscreen", "missing_ids", "errors"):
-                if not isinstance(value.get(field), list):
-                    raise LcedaCliError(f"Native readback omitted the {field} array")
-            if type(value.get("complete")) is not bool:
-                raise LcedaCliError("Native readback omitted an explicit boolean completion state")
-            result = Readback.model_validate_json(
-                json.dumps({**value, "snapshot_id": receipt.snapshot_id}, allow_nan=False), strict=True,
+            batches = self._primitive_batches(session, "readback_receipt", "receipt", receipt)
+            results = [self._readback_batch(session, batch, args) for batch, args in batches]
+            return Readback(
+                snapshot_id=receipt.snapshot_id, complete=all(result.complete for result in results),
+                pads=tuple(pad for result in results for pad in result.pads),
+                testpoints=tuple(point for result in results for point in result.testpoints),
+                tracks=tuple(track for result in results for track in result.tracks),
+                silkscreen=tuple(silk for result in results for silk in result.silkscreen),
+                missing_ids=tuple(dict.fromkeys(identity for result in results for identity in result.missing_ids)),
+                errors=tuple(error for result in results for error in result.errors),
             )
-            missing = list(result.missing_ids)
-            errors = list(result.errors)
-            valid_pads: list[IrPad] = []
-            valid_testpoints: list[IrTestPoint] = []
-            valid_tracks: list[IrTrack] = []
-            valid_silkscreen: list[SilkscreenWrite] = []
-            if not result.complete:
-                errors.append("Native receipt readback was explicitly incomplete")
-
-            expected_pad_ids = {point.pad_id for point in receipt.testpoints}
-            expected_tp_ids = {point.id for point in receipt.testpoints}
-            for label, records, ids in (
-                ("pads", result.pads, expected_pad_ids),
-                ("testpoints", result.testpoints, expected_tp_ids),
-                ("tracks", result.tracks, {track.id for track in receipt.tracks}),
-                ("silkscreen", result.silkscreen, {silk.id for silk in receipt.silkscreen}),
-            ):
-                returned_ids = [record.id for record in records]
-                if len(set(returned_ids)) != len(returned_ids):
-                    errors.append(f"Native readback contains duplicate {label} identities")
-                unexpected = sorted(set(returned_ids).difference(ids))
-                if unexpected:
-                    errors.append(f"Native readback contains unexpected {label}: {unexpected}")
-
-            for expected_tp in receipt.testpoints:
-                pads = [pad for pad in result.pads if pad.id == expected_tp.pad_id]
-                points = [point for point in result.testpoints if point.id == expected_tp.id]
-                if not pads or not points:
-                    missing.append(expected_tp.pad_id)
-                elif (len(pads) != 1 or len(points) != 1 or points[0].pad_id != expected_tp.pad_id or
-                      not _pad_matches(pads[0], expected_tp) or not _testpoint_matches(points[0], expected_tp) or
-                      not _near_point((pads[0].x, pads[0].y), (points[0].x, points[0].y))):
-                    errors.append(f"Persistent TEST pad does not match the receipt: {expected_tp.pad_id}")
-                else:
-                    valid_pads.append(pads[0])
-                    valid_testpoints.append(points[0])
-            for expected_track in receipt.tracks:
-                tracks = [track for track in result.tracks if track.id == expected_track.id]
-                if not tracks:
-                    missing.append(expected_track.id)
-                elif len(tracks) != 1 or not _track_matches(tracks[0], expected_track):
-                    errors.append(f"Persistent track does not match the receipt: {expected_track.id}")
-                else:
-                    valid_tracks.append(tracks[0])
-            for expected_silk in receipt.silkscreen:
-                silkscreen = [silk for silk in result.silkscreen if silk.id == expected_silk.id]
-                if not silkscreen:
-                    missing.append(expected_silk.id)
-                elif len(silkscreen) != 1 or not _silkscreen_matches(silkscreen[0], expected_silk):
-                    errors.append(f"Persistent silkscreen does not match the receipt: {expected_silk.id}")
-                else:
-                    valid_silkscreen.append(silkscreen[0])
-            return Readback(snapshot_id=receipt.snapshot_id, pads=tuple(valid_pads),
-                            testpoints=tuple(valid_testpoints), tracks=tuple(valid_tracks),
-                            silkscreen=tuple(valid_silkscreen), missing_ids=tuple(dict.fromkeys(missing)),
-                            errors=tuple(errors), complete=result.complete and not missing and not errors)
         except (LcedaCliError, ValueError, TypeError) as error:
             return Readback(snapshot_id=receipt.snapshot_id, complete=False,
                             missing_ids=tuple(dict.fromkeys(expected_ids)), errors=(str(error),))
+
+    def _readback_batch(
+        self, session: EditorSession, receipt: WriteReceipt, args: dict[str, JsonValue],
+    ) -> Readback:
+        value = _object(self._invoke(session, "readback_receipt", args), "native receipt readback")
+        for field in ("pads", "testpoints", "tracks", "silkscreen", "missing_ids", "errors"):
+            if not isinstance(value.get(field), list):
+                raise LcedaCliError(f"Native readback omitted the {field} array")
+        if type(value.get("complete")) is not bool:
+            raise LcedaCliError("Native readback omitted an explicit boolean completion state")
+        result = Readback.model_validate_json(
+            json.dumps({**value, "snapshot_id": receipt.snapshot_id}, allow_nan=False), strict=True,
+        )
+        missing = list(result.missing_ids)
+        errors = list(result.errors)
+        valid_pads: list[IrPad] = []
+        valid_testpoints: list[IrTestPoint] = []
+        valid_tracks: list[IrTrack] = []
+        valid_silkscreen: list[SilkscreenWrite] = []
+        if not result.complete:
+            errors.append("Native receipt readback was explicitly incomplete")
+
+        expected_pad_ids = {point.pad_id for point in receipt.testpoints}
+        expected_tp_ids = {point.id for point in receipt.testpoints}
+        for label, records, ids in (
+            ("pads", result.pads, expected_pad_ids),
+            ("testpoints", result.testpoints, expected_tp_ids),
+            ("tracks", result.tracks, {track.id for track in receipt.tracks}),
+            ("silkscreen", result.silkscreen, {silk.id for silk in receipt.silkscreen}),
+        ):
+            returned_ids = [record.id for record in records]
+            if len(set(returned_ids)) != len(returned_ids):
+                errors.append(f"Native readback contains duplicate {label} identities")
+            unexpected = sorted(set(returned_ids).difference(ids))
+            if unexpected:
+                errors.append(f"Native readback contains unexpected {label}: {unexpected}")
+
+        for expected_tp in receipt.testpoints:
+            pads = [pad for pad in result.pads if pad.id == expected_tp.pad_id]
+            points = [point for point in result.testpoints if point.id == expected_tp.id]
+            if not pads or not points:
+                missing.append(expected_tp.pad_id)
+            elif (len(pads) != 1 or len(points) != 1 or points[0].pad_id != expected_tp.pad_id or
+                  not _pad_matches(pads[0], expected_tp, receipt.pad_diameter_mil) or
+                  not _testpoint_matches(points[0], expected_tp) or
+                  not _near_point((pads[0].x, pads[0].y), (points[0].x, points[0].y))):
+                errors.append(f"Persistent TEST pad does not match the receipt: {expected_tp.pad_id}")
+            else:
+                valid_pads.append(pads[0])
+                valid_testpoints.append(points[0])
+        for expected_track in receipt.tracks:
+            tracks = [track for track in result.tracks if track.id == expected_track.id]
+            if not tracks:
+                missing.append(expected_track.id)
+            elif len(tracks) != 1 or not _track_matches(tracks[0], expected_track):
+                errors.append(f"Persistent track does not match the receipt: {expected_track.id}")
+            else:
+                valid_tracks.append(tracks[0])
+        for expected_silk in receipt.silkscreen:
+            silkscreen = [silk for silk in result.silkscreen if silk.id == expected_silk.id]
+            if not silkscreen:
+                missing.append(expected_silk.id)
+            elif len(silkscreen) != 1 or not _silkscreen_matches(silkscreen[0], expected_silk):
+                errors.append(f"Persistent silkscreen does not match the receipt: {expected_silk.id}")
+            else:
+                valid_silkscreen.append(silkscreen[0])
+        return Readback(snapshot_id=receipt.snapshot_id, pads=tuple(valid_pads),
+                        testpoints=tuple(valid_testpoints), tracks=tuple(valid_tracks),
+                        silkscreen=tuple(valid_silkscreen), missing_ids=tuple(dict.fromkeys(missing)),
+                        errors=tuple(errors), complete=result.complete and not missing and not errors)
 
     def save(self, session: EditorSession) -> bool:
         if not session.writable:

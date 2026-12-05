@@ -15,7 +15,8 @@ from boardbringup.eda.ports import DrcProfile, EDABackend, EditorSession, Staged
 from boardbringup.ir.models import BoardSelector, FrozenModel
 from boardbringup.ir.normalize import normalize_raw_board
 from boardbringup.verification import (
-    GateContext, GatePipeline, VerificationReport, build_default_gate_pipeline, drc_violation_key,
+    DetailedDrcGate, ExplicitSaveGate, GateContext, GatePipeline, GateResult, RatlineZeroGate,
+    ReopenReadbackGate, TestPointExportGate, VerificationReport, drc_violation_key,
 )
 from boardbringup.verification.gates import _REQUIRED_GATE_IDS
 
@@ -120,6 +121,16 @@ def _remove_delivery_scratch(scratch: Path, parent: Path) -> None:
     shutil.rmtree(scratch)
 
 
+class _AdditionalDrcGate(DetailedDrcGate):
+    gate_id = "additional_drc"
+
+    def __init__(self, profile: DrcProfile) -> None:
+        self.profile = profile
+
+    def run(self, context: GateContext) -> GateResult:
+        return super().run(context.model_copy(update={"drc_profile": self.profile}))
+
+
 def run_dft_apply(
     source_project: Path, *, out_project: Path, backend: EDABackend | None = None,
     selector: BoardSelector | None = None, net_names: Sequence[str] | None = None,
@@ -153,9 +164,23 @@ def run_dft_apply(
         source = source.resolve(strict=True)
         initial_sha256 = source_sha256(source)
         target = _validate_delivery_target(source, out_project)
-        profile = drc_profile if drc_profile is not None else DrcProfile()
+        full_drc = DrcProfile()
         adapter = backend if backend is not None else LcedaCliBackend()
-        pipeline = gate_pipeline if gate_pipeline is not None else build_default_gate_pipeline()
+        custom_gates = gate_pipeline.gates if gate_pipeline is not None else ()
+        configured_ratline = next((gate for gate in custom_gates if isinstance(gate, RatlineZeroGate)), None)
+        pipeline = GatePipeline()
+        pipeline.register(ExplicitSaveGate())
+        pipeline.register(ReopenReadbackGate())
+        pipeline.register(RatlineZeroGate() if configured_ratline is None else RatlineZeroGate(
+            poll_attempts=configured_ratline.poll_attempts, poll_delay_s=configured_ratline.poll_delay_s,
+        ))
+        pipeline.register(DetailedDrcGate())
+        pipeline.register(TestPointExportGate())
+        for gate in custom_gates:
+            if gate.gate_id not in _REQUIRED_GATE_IDS:
+                pipeline.register(gate)
+        if drc_profile is not None and drc_profile.rule_ids:
+            pipeline.register(_AdditionalDrcGate(drc_profile))
 
         phase = "Staging"
         staged, cleanup = (stage_fn or stage_writable_copy)(source, selector)
@@ -171,7 +196,10 @@ def run_dft_apply(
         saved = False
         with _editor_session(adapter, staged, writable=True, errors=errors) as write_session:
             ir = normalize_raw_board(adapter.read_board(write_session))
-            baseline = adapter.detailed_drc(write_session, profile)
+            reopen_project = staged.model_copy(update={"selector": staged.selector.model_copy(update={
+                "pcb_uuid": ir.pcb_uuid or staged.selector.pcb_uuid, "board_name": ir.board_name,
+            })})
+            baseline = adapter.detailed_drc(write_session, full_drc)
             if not baseline.complete or baseline.status != "COMPLETE":
                 raise ValueError(": ".join(("Incomplete baseline DRC", baseline.status, *baseline.errors)))
             baseline_ids = tuple(drc_violation_key(item) for item in baseline.violations)
@@ -181,6 +209,7 @@ def run_dft_apply(
                 write_plan = plan.write_plan
                 receipt = adapter.apply(write_session, write_plan)
                 if (receipt.plan_id != write_plan.plan_id or receipt.snapshot_id != write_plan.snapshot_id or
+                        receipt.pad_diameter_mil != write_plan.pad_diameter_mil or
                         len(receipt.testpoints) != len(write_plan.testpoints) or
                         len(receipt.tracks) != len(write_plan.tracks) or
                         len(receipt.silkscreen) != len(write_plan.silkscreen)):
@@ -193,18 +222,21 @@ def run_dft_apply(
         phase = "Verification"
         if receipt is not None:
             if saved and not errors:
-                verified_sha256 = source_sha256(staged_path)
-                with _editor_session(adapter, staged, writable=False, errors=errors) as reopen_session:
+                with _editor_session(adapter, reopen_project, writable=False, errors=errors) as reopen_session:
                     reopened_ir = normalize_raw_board(adapter.read_board(reopen_session))
+                    if ir.pcb_uuid is not None and reopened_ir.pcb_uuid != ir.pcb_uuid:
+                        raise ValueError("Reopened PCB UUID differs from the written PCB")
                     verification = pipeline.run(GateContext(
-                        ir=ir, backend=adapter, project=staged, session=reopen_session, receipt=receipt,
+                        ir=ir, backend=adapter, project=reopen_project, session=reopen_session, receipt=receipt,
                         baseline_drc_ids=baseline_ids, saved=True, reopened_from_disk=True,
-                        reopened_ir=reopened_ir, drc_profile=profile,
+                        reopened_ir=reopened_ir, drc_profile=full_drc,
                     ))
+                if not errors:
+                    verified_sha256 = source_sha256(staged_path)
             elif not saved:
                 verification = pipeline.run(GateContext(
                     ir=ir, backend=adapter, project=staged, receipt=receipt,
-                    baseline_drc_ids=baseline_ids, saved=False, drc_profile=profile,
+                    baseline_drc_ids=baseline_ids, saved=False, drc_profile=full_drc,
                 ))
                 errors.append("Native save did not return boolean true")
             if verification is not None:

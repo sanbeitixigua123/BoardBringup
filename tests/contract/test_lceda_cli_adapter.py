@@ -7,9 +7,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import boardbringup.eda.lceda_cli as lceda_cli
 from boardbringup.eda.lceda_cli import (
     LcedaCliBackend,
     LcedaCliError,
@@ -137,10 +139,11 @@ def _dual_layer_board_payload() -> dict[str, object]:
 def _native_pad(
     pad_id: str, x: float, y: float, *, net: str = "GND", layer: str = "TopLayer",
     pad_type: str = "TEST", hole_diameter: float = 0.0,
+    width: float = 40.0, height: float = 40.0,
 ) -> dict[str, object]:
     return {
         "id": pad_id, "net": net, "layer": layer, "x": x, "y": y,
-        "width": 40.0, "height": 40.0, "hole_diameter": hole_diameter, "pad_type": pad_type,
+        "width": width, "height": height, "hole_diameter": hole_diameter, "pad_type": pad_type,
     }
 
 
@@ -987,9 +990,232 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
             "testpoints": [_native_testpoint("PAD-9", 300.0, 250.0)],
             "tracks": [], "silkscreen": [],
         }
-        with mock.patch(_CLI_MODULE, return_value=_ok(mismatched_counts)):
+        # A failed native batch still leaves the session dirty, so refresh the
+        # snapshot before applying another plan; applying twice is rejected.
+        with mock.patch(_CLI_MODULE, side_effect=[
+            _ok(_board_payload()), _ok(mismatched_counts),
+        ]):
+            backend.read_board(session)
             with self.assertRaisesRegex(LcedaCliError, "counts do not match"):
                 backend.apply(session, plan)
+
+    def _clean_native_write_result(self) -> dict[str, object]:
+        return {
+            "created_ids": ["PAD-9", "TRK-9", "SILK-9"],
+            "testpoints": [_native_testpoint("PAD-9", 300.0, 250.0)],
+            "tracks": [_native_track("TRK-9", (300.0, 250.0), (300.0, 315.0), width=10.0)],
+            "silkscreen": [_native_silk("SILK-9", "TP1", 300.0, 180.0, height=40.0)],
+        }
+
+    def test_apply_refuses_a_dirty_session_until_read_board_refreshes_it(self) -> None:
+        backend, session, snapshot_id = self._prepared_backend()
+        plan = self._write_plan(snapshot_id)
+        native = self._clean_native_write_result()
+
+        with mock.patch(_CLI_MODULE, return_value=_ok(native)) as run:
+            receipt = backend.apply(session, plan)
+        self.assertEqual(receipt.plan_id, "plan-1")
+        self.assertEqual(run.call_count, 1)
+
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "Session snapshot is stale after writes"):
+                backend.apply(session, plan)
+        run.assert_not_called()
+
+        with mock.patch(_CLI_MODULE, side_effect=[
+            _ok(_board_payload()), _ok(native),
+        ]) as run:
+            raw = backend.read_board(session)
+            refreshed = backend.apply(session, plan)
+        self.assertEqual(raw.completeness, "full")
+        self.assertEqual(refreshed.plan_id, "plan-1")
+        self.assertEqual(run.call_count, 2)
+
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "Session snapshot is stale after writes"):
+                backend.apply(session, plan)
+        run.assert_not_called()
+
+    def test_apply_propagates_pad_diameter_and_rejects_pad_geometry_drift(self) -> None:
+        backend, session, snapshot_id = self._prepared_backend()
+        plan = self._write_plan(snapshot_id).model_copy(update={"pad_diameter_mil": 55.0})
+        native = self._clean_native_write_result()
+        native["pads"] = [_native_pad("PAD-9", 300.0, 250.0, width=55.05, height=55.05)]
+
+        with mock.patch(_CLI_MODULE, return_value=_ok(native)) as run:
+            receipt = backend.apply(session, plan)
+        self.assertEqual(receipt.pad_diameter_mil, 55.0)
+        payload = json.loads(run.call_args.args[0][9])
+        self.assertEqual(payload["padDiameterMil"], 55.0)
+        self.assertEqual(payload["plan"]["pad_diameter_mil"], 55.0)
+
+        drifted = dict(native)
+        drifted["pads"] = [_native_pad("PAD-9", 300.0, 250.0, width=55.12, height=55.0)]
+        with mock.patch(_CLI_MODULE, side_effect=[
+            _ok(_board_payload()), _ok(drifted),
+        ]):
+            backend.read_board(session)
+            with self.assertRaisesRegex(LcedaCliError, "pad geometry does not match the plan"):
+                backend.apply(session, plan)
+
+        receipt_with_diameter = self._receipt().model_copy(update={"pad_diameter_mil": 55.0})
+        accepted_payload = self._readback_payload()
+        accepted_payload["pads"] = [_native_pad("PAD-9", 300.02, 250.0, width=55.05, height=55.05)]
+        with mock.patch(_CLI_MODULE, return_value=_ok(accepted_payload)):
+            accepted = backend.readback(session, receipt_with_diameter)
+        self.assertTrue(accepted.complete)
+        self.assertEqual(accepted.errors, ())
+        self.assertEqual(len(accepted.pads), 1)
+
+        rejected_payload = self._readback_payload()
+        rejected_payload["pads"] = [_native_pad("PAD-9", 300.02, 250.0, width=55.12, height=55.0)]
+        with mock.patch(_CLI_MODULE, return_value=_ok(rejected_payload)):
+            rejected = backend.readback(session, receipt_with_diameter)
+        self.assertFalse(rejected.complete)
+        self.assertEqual(rejected.pads, ())
+        self.assertTrue(any(
+            "Persistent TEST pad does not match the receipt" in error for error in rejected.errors
+        ))
+
+    def test_large_plans_and_receipts_are_chunked_into_bounded_invocations(self) -> None:
+        limit = 600
+        backend, session, snapshot_id = self._prepared_backend()
+        plan = self._bulk_plan(snapshot_id)
+        apply_calls: list[tuple[str, int]] = []
+        readback_calls: list[tuple[str, int]] = []
+        runner = self._chunk_runner(apply_calls, readback_calls)
+
+        with mock.patch.object(lceda_cli, "_MAX_PRIMITIVE_ARGS_LENGTH", limit), mock.patch(
+            _CLI_MODULE, side_effect=runner,
+        ):
+            receipt = backend.apply(session, plan)
+            readback = backend.readback(session, receipt)
+
+        self.assertIsInstance(receipt, WriteReceipt)
+        self.assertEqual(receipt.plan_id, "bulk-plan")
+        self.assertEqual(receipt.snapshot_id, snapshot_id)
+        self.assertEqual(receipt.evidence_ids, plan.evidence_ids)
+        self.assertEqual(
+            {point.id for point in receipt.testpoints}, {point.id for point in plan.testpoints},
+        )
+        self.assertEqual(
+            {track.id for track in receipt.tracks}, {track.id for track in plan.tracks},
+        )
+        self.assertEqual(
+            {silk.id for silk in receipt.silkscreen}, {silk.id for silk in plan.silkscreen},
+        )
+        self.assertEqual(len(receipt.created_ids), 14)
+
+        self.assertIsInstance(readback, Readback)
+        self.assertTrue(readback.complete)
+        self.assertEqual(readback.errors, ())
+        self.assertEqual(readback.snapshot_id, snapshot_id)
+        self.assertEqual(len(readback.pads), len(plan.testpoints))
+        self.assertEqual(len(readback.testpoints), len(plan.testpoints))
+        self.assertEqual(len(readback.tracks), len(plan.tracks))
+        self.assertEqual(len(readback.silkscreen), len(plan.silkscreen))
+
+        self.assertGreater(len(apply_calls), 1)
+        self.assertGreater(len(readback_calls), 1)
+        order = {"tracks": 0, "testpoints": 1, "silkscreen": 2}
+        for label, calls, key in (
+            ("apply", apply_calls, "plan"), ("readback", readback_calls, "receipt"),
+        ):
+            with self.subTest(label=label):
+                self.assertTrue(all(size <= limit for _, size in calls), calls)
+                fields = [self._batch_field(arg_text, key) for arg_text, _ in calls]
+                self.assertEqual(fields, sorted(fields, key=order.__getitem__))
+                for field in ("tracks", "testpoints", "silkscreen"):
+                    self.assertGreaterEqual(fields.count(field), 2, (label, fields))
+
+    def _bulk_plan(
+        self, snapshot_id: str, *, tracks: int = 5, testpoints: int = 5, silkscreen: int = 4,
+    ) -> ValidatedWritePlan:
+        net = NetRef(snapshot_id=snapshot_id, name="GND", id="net-gnd")
+        points = tuple(
+            IrTestPoint(
+                id=f"tp:BULK-TP-{index}", pad_id=f"BULK-TP-{index}", net="GND",
+                layer="TopLayer", x=400.0 + index * 20.0, y=300.0, pad_type="TEST",
+            )
+            for index in range(testpoints)
+        )
+        track_records = tuple(
+            IrTrack(
+                id=f"BULK-TRK-{index}", net="GND", layer="TopLayer",
+                start=(400.0 + index * 20.0, 300.0),
+                end=(400.0 + index * 20.0, 360.0), width=10.0,
+            )
+            for index in range(tracks)
+        )
+        silk_records = tuple(
+            SilkscreenWrite(
+                id=f"BULK-SILK-{index}", text=f"TP{index}", layer="TopSilkscreen",
+                x=400.0 + index * 20.0, y=260.0, height=40.0,
+            )
+            for index in range(silkscreen)
+        )
+        return ValidatedWritePlan(
+            plan_id="bulk-plan", snapshot_id=snapshot_id, nets=(net,),
+            testpoints=points, tracks=track_records, silkscreen=silk_records,
+            evidence_ids=(f"{snapshot_id}:tracks:BULK-TRK-0",),
+        )
+
+    def _chunk_runner(
+        self, apply_calls: list[tuple[str, int]], readback_calls: list[tuple[str, int]],
+    ) -> Callable[..., subprocess.CompletedProcess[str]]:
+        def runner(arguments: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            args_text = arguments[9]
+            payload = json.loads(args_text)
+            size = len(args_text.encode("utf-16-le")) // 2
+            if payload["operation"] == "readback_receipt":
+                readback_calls.append((args_text, size))
+                wire = payload["receipt"]
+                testpoints = list(wire["testpoints"])
+                diameter = wire["pad_diameter_mil"]
+                return _ok({
+                    "pads": [
+                        _native_pad(
+                            point["pad_id"], point["x"], point["y"], net=point["net"],
+                            layer=point["layer"], width=diameter, height=diameter,
+                        )
+                        for point in testpoints
+                    ],
+                    "testpoints": testpoints,
+                    "tracks": list(wire["tracks"]),
+                    "silkscreen": list(wire["silkscreen"]),
+                    "missing_ids": [], "errors": [], "complete": True,
+                })
+            apply_calls.append((args_text, size))
+            wire = payload["plan"]
+            testpoints = list(wire["testpoints"])
+            tracks = list(wire["tracks"])
+            silkscreen = list(wire["silkscreen"])
+            diameter = wire["pad_diameter_mil"]
+            return _ok({
+                "created_ids": (
+                    [point["pad_id"] for point in testpoints]
+                    + [track["id"] for track in tracks]
+                    + [silk["id"] for silk in silkscreen]
+                ),
+                "testpoints": testpoints,
+                "tracks": tracks,
+                "silkscreen": silkscreen,
+                "pads": [
+                    _native_pad(
+                        point["pad_id"], point["x"], point["y"], net=point["net"],
+                        layer=point["layer"], width=diameter, height=diameter,
+                    )
+                    for point in testpoints
+                ],
+            })
+        return runner
+
+    def _batch_field(self, args_text: str, key: str) -> str:
+        payload = json.loads(args_text)
+        wire = payload[key]
+        nonempty = [field for field in ("tracks", "testpoints", "silkscreen") if wire[field]]
+        self.assertEqual(len(nonempty), 1, f"expected exactly one primitive family: {nonempty}")
+        return nonempty[0]
 
     def _receipt(self, snapshot_id: str = "snap-1") -> WriteReceipt:
         point = IrTestPoint(

@@ -366,16 +366,61 @@ def is_copper_layer(layer: str) -> bool:
     return number.isdigit() and 15 <= int(number) <= 44
 
 
-def pad_bounds(pad: IrPad) -> Box:
-    """Enclose rotation, unknown polygons and drill reach."""
+def pad_bounds(pad: IrPad, polygon_bounds: Box | None = None) -> Box | None:
+    """Enclose native copper and drill reach, or report unknown extents."""
     hole = pad.hole_diameter / 2
     if pad.shape.upper() == "POLYGON" or pad.width == 0 or pad.height == 0:
-        hx = hy = max(hole, 30.0)
-    else:
-        angle = radians(pad.rotation)
-        hx = max(hole, (abs(cos(angle)) * pad.width + abs(sin(angle)) * pad.height) / 2)
-        hy = max(hole, (abs(sin(angle)) * pad.width + abs(cos(angle)) * pad.height) / 2)
+        if polygon_bounds is None or hole == 0:
+            return polygon_bounds
+        x0, y0, x1, y1 = polygon_bounds
+        return min(x0, pad.x - hole), min(y0, pad.y - hole), max(x1, pad.x + hole), max(y1, pad.y + hole)
+    angle = radians(pad.rotation)
+    hx = max(hole, (abs(cos(angle)) * pad.width + abs(sin(angle)) * pad.height) / 2)
+    hy = max(hole, (abs(sin(angle)) * pad.width + abs(cos(angle)) * pad.height) / 2)
     return centered_box(pad.x, pad.y, hx, hy)
+
+
+def _pad_polygon_bounds(record: Mapping[str, object], pad: IrPad) -> Box | None:
+    if (record.get("unavailable") is True or record.get("pad_id", pad.id) != pad.id
+            or _layer(str(record.get("layer", pad.layer))) != _layer(pad.layer)):
+        return None
+    if record.get("bounding_box") is not None:
+        raw_box = _items(record.get("bounding_box"))
+        if len(raw_box) != 4:
+            return None
+        x0, y0, x1, y1 = (_number(item) for item in raw_box)
+        if x0 is None or y0 is None or x1 is None or y1 is None:
+            return None
+        return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
+    vertices: list[Coordinate] = []
+    for item in _items(record.get("vertices")):
+        point = _point(item)
+        if point is None:
+            return None
+        vertices.append(point)
+    box = _bounds(vertices) if len(set(vertices)) >= 3 else None
+    return box if box is not None and box[0] < box[2] and box[1] < box[3] else None
+
+
+def _silkscreen_text_bounds(record: Mapping[str, object]) -> Box | None:
+    x, y = _number(record.get("x")), _number(record.get("y"))
+    font_size = _number(record.get("font_size"))
+    text = record.get("text")
+    if x is None or y is None or font_size is None or font_size <= 0 or not isinstance(text, str):
+        return None
+    margin = max(5.0, font_size * 0.25)
+    width = max(1, len(text)) * font_size * 0.8 + margin
+    height = max(1, len(text.splitlines())) * font_size + margin
+    # Cover edge-aligned and mirrored text by extending by the full dimensions
+    # on both sides of the anchor before rotating.
+    rotation = _number(record.get("rotation"))
+    if rotation is None:
+        box = centered_box(x, y, hypot(width, height))
+    else:
+        angle = radians(rotation % 360)
+        c, s = abs(cos(angle)), abs(sin(angle))
+        box = centered_box(x, y, width * c + height * s, width * s + height * c)
+    return box if all(isfinite(value) for value in box) else None
 
 
 def _has_arc(value: object) -> bool:
@@ -440,8 +485,15 @@ class BoardGeometryIndex:
         self.loops = extract_board_outline(ir, grid_eps=self.config.grid_eps_mil)
         self._obstacles: list[GeometryObstacle] = []
         self.reserved_testpoint_count = 0
+        polygons: dict[str, Mapping[str, object] | None] = {}
+        for record in ir.opaque_records:
+            record_id = record.get("id")
+            if record.get("kind") == "pad_polygon" and isinstance(record_id, str):
+                polygons[record_id] = None if record_id in polygons else record
         for pad in sorted(ir.pads, key=lambda item: item.id):
-            self._add(pad.id, "pad", pad.layer, pad_bounds(pad))
+            polygon = polygons.get(f"pad-polygon:{pad.id}")
+            bounds = _pad_polygon_bounds(polygon, pad) if polygon is not None else None
+            self._add(pad.id, "pad", pad.layer, pad_bounds(pad, bounds))
         for track in sorted(ir.tracks, key=lambda item: item.id):
             self._add(track.id, "track", track.layer, segment_box(track.start, track.end, track.width / 2))
         for via in sorted(ir.vias, key=lambda item: item.id):
@@ -462,11 +514,14 @@ class BoardGeometryIndex:
                 continue
             layer = _layer(str(raw_layer))
             kind = record.get("kind")
-            if (is_copper_layer(layer) and kind in ("arc", "polyline")) or (
-                layer in ("TopSilkscreen", "BottomSilkscreen") and kind in ("line", "arc", "polyline")
+            raw_id = record.get("id")
+            obstacle_id = str(raw_id) if raw_id is not None else f"opaque:{index}"
+            silk = layer in ("TopSilkscreen", "BottomSilkscreen")
+            if silk and kind == "string":
+                self._add(obstacle_id, "silkscreen", layer, _silkscreen_text_bounds(record))
+            elif (is_copper_layer(layer) and kind in ("arc", "polyline")) or (
+                silk and kind in ("line", "arc", "polyline")
             ):
-                raw_id = record.get("id")
-                obstacle_id = str(raw_id) if raw_id is not None else f"opaque:{index}"
                 self._add(obstacle_id, "opaque_copper" if is_copper_layer(layer) else "silkscreen", layer, _opaque_bounds(record))
 
     @property
@@ -513,7 +568,12 @@ class BoardGeometryIndex:
             return False, ("OUTLINE_OR_CLEARANCE_COLLISION",)
         reasons: set[CollisionReason] = set()
         for obstacle in self._obstacles:
-            if obstacle.obstacle_id in allowed_ids or not self._relevant(obstacle, _layer(layer)):
+            if not self._relevant(obstacle, _layer(layer)):
+                continue
+            if obstacle.kind == "pad" and obstacle.box is None:
+                reasons.add("KEEPOUT_OR_FILL_COLLISION")
+                continue
+            if obstacle.obstacle_id in allowed_ids:
                 continue
             if obstacle.box is not None and not boxes_overlap(box, obstacle.box):
                 continue

@@ -338,6 +338,94 @@ class BoardGeometryIndexCollisionTest(unittest.TestCase):
         bottom.reserve_silkscreen("SILK1", centered_box(500.0, 400.0, 55.0, 35.0), "BottomSilkscreen")
         self.assertEqual(bottom.check_box(self.probe, "TopSilkscreen"), (True, ()))
 
+    def _polygon_board(
+        self, record: dict[str, object] | None, *, pad_id: str = "PG1",
+    ) -> CircuitIR:
+        outline = _rectangle_lines(0.0, 0.0, 1000.0, 800.0)
+        records = outline if record is None else (*outline, record)
+        return _board(
+            pads=(RawPad(
+                id=pad_id, net="VCC", layer="TopLayer", x=500.0, y=400.0,
+                width=20.0, height=20.0, shape="POLYGON",
+            ),),
+            opaque_records=records,
+        )
+
+    def test_polygon_pad_bounding_box_blocks_beyond_a_guessed_extent(self) -> None:
+        ir = self._polygon_board({
+            "id": "pad-polygon:PG1", "kind": "pad_polygon", "pad_id": "PG1",
+            "layer": "TopLayer", "bounding_box": [460.0, 370.0, 620.0, 430.0],
+        })
+        index = BoardGeometryIndex(ir)
+        obstacle = next(item for item in index.obstacles if item.obstacle_id == "PG1")
+        self.assertEqual(obstacle.kind, "pad")
+        self.assertEqual(obstacle.box, (460.0, 370.0, 620.0, 430.0))
+        # The real 160-mil-wide copper is 60 mil beyond the pad centre; a naive
+        # +-30 mil pad guess would have accepted this probe.
+        probe = centered_box(560.0, 400.0, 10.0, 10.0)
+        self.assertEqual(
+            index.check_box(probe, "TopLayer"), (False, ("FOREIGN_COPPER_COLLISION",)),
+        )
+        plain = _board(pads=(RawPad(
+            id="PG1", net="VCC", layer="TopLayer", x=500.0, y=400.0,
+            width=20.0, height=20.0,
+        ),))
+        self.assertEqual(BoardGeometryIndex(plain).check_box(probe, "TopLayer"), (True, ()))
+
+    def test_polygon_pad_vertices_block_beyond_a_guessed_extent(self) -> None:
+        ir = self._polygon_board({
+            "id": "pad-polygon:PG1", "kind": "pad_polygon", "pad_id": "PG1",
+            "layer": "TopLayer",
+            "vertices": [
+                [460.0, 370.0], [620.0, 370.0], [620.0, 430.0], [460.0, 430.0],
+            ],
+        })
+        index = BoardGeometryIndex(ir)
+        obstacle = next(item for item in index.obstacles if item.obstacle_id == "PG1")
+        self.assertEqual(obstacle.box, (460.0, 370.0, 620.0, 430.0))
+        self.assertEqual(
+            index.check_box(centered_box(560.0, 400.0, 10.0, 10.0), "TopLayer"),
+            (False, ("FOREIGN_COPPER_COLLISION",)),
+        )
+
+    def test_polygon_pad_without_a_usable_record_blocks_its_copper_layer(self) -> None:
+        cases: dict[str, dict[str, object] | None] = {
+            "missing": None,
+            "unavailable": {
+                "id": "pad-polygon:PG1", "kind": "pad_polygon", "pad_id": "PG1",
+                "layer": "TopLayer", "unavailable": True,
+                "bounding_box": [460.0, 370.0, 620.0, 430.0],
+            },
+        }
+        distant = centered_box(100.0, 100.0, 10.0, 10.0)
+        for label, record in cases.items():
+            with self.subTest(label=label):
+                index = BoardGeometryIndex(self._polygon_board(record))
+                obstacle = next(item for item in index.obstacles if item.obstacle_id == "PG1")
+                self.assertIsNone(obstacle.box)
+                self.assertEqual(
+                    index.check_box(distant, "TopLayer"),
+                    (False, ("KEEPOUT_OR_FILL_COLLISION",)),
+                )
+                self.assertEqual(index.check_box(distant, "BottomLayer"), (True, ()))
+
+    def test_existing_silkscreen_text_blocks_labels_but_not_top_copper(self) -> None:
+        ir = _board(opaque_records=(
+            *_rectangle_lines(0.0, 0.0, 1000.0, 800.0),
+            {
+                "id": "SILK-TEXT", "layer": "TopSilkscreen", "kind": "string",
+                "x": 500.0, "y": 400.0, "font_size": 40.0, "text": "REF",
+            },
+        ))
+        index = BoardGeometryIndex(ir)
+        obstacle = next(item for item in index.obstacles if item.obstacle_id == "SILK-TEXT")
+        self.assertEqual(obstacle.kind, "silkscreen")
+        self.assertIsNotNone(obstacle.box)
+        self.assertEqual(
+            index.check_box(self.probe, "TopSilkscreen"), (False, ("FOREIGN_COPPER_COLLISION",)),
+        )
+        self.assertEqual(index.check_box(self.probe, "TopLayer"), (True, ()))
+
 
 class PlacementStrategyTest(unittest.TestCase):
     def _testpoint_board(self) -> CircuitIR:
@@ -362,7 +450,7 @@ class PlacementStrategyTest(unittest.TestCase):
             pads=(
                 RawPad(
                     id="P1", net="GND", layer="TopLayer", x=200.0, y=200.0,
-                    width=20.0, height=20.0, hole_diameter=10.0,
+                    width=20.0, height=20.0, hole_diameter=10.0, exposed=True,
                 ),
                 RawPad(
                     id="P2", net="GND", layer="TopLayer", x=400.0, y=200.0,
@@ -609,6 +697,85 @@ class PlacementStrategyTest(unittest.TestCase):
         self.assertEqual(write.silkscreen, ())
         self.assertEqual(len(write.tracks), 1)
 
+    def test_l1_requires_explicit_exposure(self) -> None:
+        ir = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            pads=(
+                RawPad(
+                    id="PX1", net="SIG", layer="TopLayer", x=200.0, y=200.0,
+                    width=60.0, height=40.0, hole_diameter=10.0,
+                ),
+                RawPad(
+                    id="PX2", net="SIG", layer="TopLayer", x=400.0, y=200.0,
+                    width=60.0, height=40.0, hole_diameter=10.0, exposed=True,
+                ),
+            ),
+        )
+        placement = L1ExposedPadStrategy().plan(ir, _request(ir, "SIG"))
+        self.assertEqual(placement.warnings, ())
+        self.assertEqual(
+            {candidate.object_ids[0] for candidate in placement.candidates}, {"PX2"},
+        )
+        self.assertNotIn(
+            "PX1", {pad_id for candidate in placement.candidates for pad_id in candidate.object_ids},
+        )
+
+        unknown = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            pads=(RawPad(
+                id="PX3", net="SIG", layer="TopLayer", x=200.0, y=200.0,
+                width=60.0, height=40.0, hole_diameter=10.0,
+            ),),
+        )
+        refused = L1ExposedPadStrategy().plan(unknown, _request(unknown, "SIG"))
+        self.assertEqual(refused.candidates, ())
+        self.assertEqual(refused.warnings, ("NO_ANCHOR_AVAILABLE",))
+
+    def test_existing_silkscreen_text_blocks_l4_labels_but_not_copper(self) -> None:
+        ir = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            tracks=(RawTrack(
+                id="T1", net="SIG", layer="TopLayer",
+                start=(100.0, 400.0), end=(500.0, 400.0), width=10.0,
+            ),),
+            opaque_records=(
+                *_rectangle_lines(0.0, 0.0, 1000.0, 800.0),
+                {
+                    "id": "SILK-BLOCK", "layer": "TopSilkscreen", "kind": "string",
+                    "x": 100.0, "y": 465.0, "font_size": 200.0, "text": "TPX",
+                },
+            ),
+        )
+        index = BoardGeometryIndex(ir)
+        self.assertEqual(
+            index.check_box(centered_box(100.0, 465.0, 20.0, 20.0), "TopLayer"), (True, ()),
+        )
+        self.assertEqual(
+            index.check_box(centered_box(100.0, 550.0, 55.0, 35.0), "TopSilkscreen"),
+            (False, ("FOREIGN_COPPER_COLLISION",)),
+        )
+
+        config = DftGeometryConfig(silk_distances_mil=(85.0,))
+        placement = L4ShortStubTestPointStrategy(config).plan(ir, _request(ir, "SIG"))
+        self.assertEqual(placement.candidates, ())
+        self.assertIsNone(placement.write_plan)
+        self.assertIn("SILKSCREEN_COLLISION: SIG", placement.warnings)
+        self.assertIn("NO_SAFE_SITE: SIG", placement.warnings)
+
+    def test_l3_write_plan_uses_the_configured_pad_diameter(self) -> None:
+        ir = self._track_board()
+        config = DftGeometryConfig(pad_diameter_mil=25.0)
+        placement = L3DirectTestPointStrategy(config).plan(ir, _request(ir, "SIG"))
+        self.assertEqual(placement.warnings, ())
+        write = placement.write_plan
+        self.assertIsNotNone(write)
+        self.assertEqual(write.pad_diameter_mil, 25.0)
+
+        report = plan_dft(ir, net_names=["SIG"], config=config)
+        combined = report.write_plan
+        self.assertIsNotNone(combined)
+        self.assertEqual(combined.pad_diameter_mil, 25.0)
+
 
 class PlanDftTest(unittest.TestCase):
     def test_unknown_net_names_are_rejected(self) -> None:
@@ -631,7 +798,7 @@ class PlanDftTest(unittest.TestCase):
                 ),
                 RawPad(
                     id="P1", net="VCC", layer="TopLayer", x=300.0, y=400.0,
-                    width=50.0, height=50.0,
+                    width=50.0, height=50.0, exposed=True,
                 ),
             ),
             testpoints=(RawTestPoint(
@@ -758,6 +925,89 @@ class PlanDftTest(unittest.TestCase):
         ]
         for box in n2_boxes:
             self.assertFalse(boxes_overlap(n1_box, box))
+
+    def test_unknown_pad_exposure_falls_back_to_a_write_strategy(self) -> None:
+        ir = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            pads=(RawPad(
+                id="PX1", net="SIG", layer="TopLayer", x=800.0, y=200.0,
+                width=60.0, height=40.0, hole_diameter=10.0,
+            ),),
+            tracks=(RawTrack(
+                id="T1", net="SIG", layer="TopLayer",
+                start=(100.0, 400.0), end=(500.0, 400.0), width=10.0,
+            ),),
+        )
+        report = plan_dft(ir, net_names=["SIG"])
+        self.assertEqual(len(report.decisions), 1)
+        decision = report.decisions[0]
+        self.assertIn(decision.selected_level, ("L3", "L4"))
+        self.assertNotEqual(decision.action, "reuse_l1")
+        self.assertTrue(decision.requires_write)
+        self.assertIsNotNone(report.write_plan)
+
+    def test_unknown_pad_exposure_without_reuse_or_write_anchor_is_refused(self) -> None:
+        ir = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            pads=(RawPad(
+                id="PX1", net="SIG", layer="TopLayer", x=200.0, y=200.0,
+                width=60.0, height=40.0, hole_diameter=10.0,
+            ),),
+        )
+        report = plan_dft(ir, net_names=["SIG"], allowed_levels=("L1",))
+        self.assertEqual(report.decisions, ())
+        self.assertIsNone(report.write_plan)
+        self.assertEqual(len(report.refusals), 1)
+        refusal = report.refusals[0]
+        self.assertEqual(refusal.net_name, "SIG")
+        self.assertEqual(refusal.reason_code, "NO_ANCHOR_AVAILABLE")
+        self.assertEqual(refusal.detail_codes, ("NO_ANCHOR_AVAILABLE",))
+        self.assertEqual(refusal.attempted_levels, ("L1",))
+
+        fallback = plan_dft(ir, net_names=["SIG"])
+        self.assertEqual(len(fallback.decisions), 1)
+        self.assertIn(fallback.decisions[0].selected_level, ("L3", "L4"))
+
+    def test_configured_pad_diameter_shrinks_the_l3_clearance_envelope(self) -> None:
+        ir = _board(
+            nets=(RawNet(name="SIG", id="net-sig"),),
+            tracks=(RawTrack(
+                id="T1", net="SIG", layer="TopLayer",
+                start=(100.0, 400.0), end=(500.0, 400.0), width=10.0,
+            ),),
+            pads=_obstacle_pads((145.0, 400.0)),
+            pours=(RawPour(
+                id="PO1", net="SIG", layer="TopLayer",
+                bounding_box=(200.0, 380.0, 600.0, 420.0), clearance=0.0,
+            ),),
+        )
+        request = _request(ir, "SIG")
+        default_l3 = L3DirectTestPointStrategy().plan(ir, request)
+        self.assertEqual(default_l3.candidates, ())
+        self.assertIsNone(default_l3.write_plan)
+        self.assertIn("FOREIGN_COPPER_COLLISION: SIG", default_l3.warnings)
+        self.assertIn("POUR_COLLISION: SIG", default_l3.warnings)
+
+        config = DftGeometryConfig(pad_diameter_mil=25.0)
+        tight_l3 = L3DirectTestPointStrategy(config).plan(ir, request)
+        self.assertEqual(tight_l3.warnings, ())
+        self.assertEqual(len(tight_l3.candidates), 1)
+        self.assertEqual((tight_l3.candidates[0].x, tight_l3.candidates[0].y), (100.0, 400.0))
+
+        default_report = plan_dft(ir, net_names=["SIG"])
+        self.assertEqual(len(default_report.decisions), 1)
+        self.assertEqual(default_report.decisions[0].selected_level, "L4")
+        self.assertIsNotNone(default_report.write_plan)
+
+        report = plan_dft(ir, net_names=["SIG"], config=config)
+        self.assertEqual(report.refusals, ())
+        self.assertEqual(len(report.decisions), 1)
+        decision = report.decisions[0]
+        self.assertEqual(decision.selected_level, "L3")
+        self.assertEqual((decision.candidate.x, decision.candidate.y), (100.0, 400.0))
+        write = report.write_plan
+        self.assertIsNotNone(write)
+        self.assertEqual(write.pad_diameter_mil, 25.0)
 
     def test_default_registry_keeps_reserved_strategies_disabled(self) -> None:
         registry = default_strategy_registry()

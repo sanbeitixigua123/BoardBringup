@@ -64,6 +64,14 @@ def _matches_by_id(
 
 
 def _readback_matches(readback: Readback, receipt: WriteReceipt) -> bool:
+    if readback.pads:
+        expected_pad_ids = {point.pad_id for point in receipt.testpoints}
+        if (len(readback.pads) != len(expected_pad_ids)
+                or {pad.id for pad in readback.pads} != expected_pad_ids
+                or any(abs(pad.width - receipt.pad_diameter_mil) > _TOLERANCE_MIL
+                       or abs(pad.height - receipt.pad_diameter_mil) > _TOLERANCE_MIL
+                       for pad in readback.pads)):
+            return False
     return (
         not readback.missing_ids
         and _matches_by_id(readback.testpoints, receipt.testpoints, _testpoint_matches)
@@ -177,7 +185,8 @@ def drc_violation_key(violation: DrcViolation) -> str:
     """Use stable violation content and retain multiplicity across native runs."""
 
     return "vkey:" + json.dumps(
-        (violation.rule_id, sorted(violation.object_ids), violation.message), separators=(",", ":"),
+        (violation.rule_id, violation.severity, sorted(violation.net_names),
+         sorted(violation.object_ids), violation.message), separators=(",", ":"),
     )
 
 

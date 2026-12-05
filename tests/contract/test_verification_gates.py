@@ -23,13 +23,14 @@ from boardbringup.eda.ports import (
     TestPointReport, ValidatedWritePlan, WriteReceipt,
 )
 from boardbringup.ir.models import (
-    CircuitIR, IrTestPoint, IrTrack, RawBoard, RawNet, RawPad, RawPour, RawRatline,
+    CircuitIR, IrPad, IrTestPoint, IrTrack, RawBoard, RawNet, RawPad, RawPour, RawRatline,
     RawTestPoint, RawTrack,
 )
 from boardbringup.ir.normalize import normalize_raw_board
 from boardbringup.verification import (
-    DetailedDrcGate, ExplicitSaveGate, GateContext, RatlineZeroGate, ReopenReadbackGate,
-    TestPointExportGate, build_default_gate_pipeline, drc_violation_key,
+    DetailedDrcGate, ExplicitSaveGate, GateContext, GatePipeline, GateResult, GateStatus,
+    RatlineZeroGate, ReopenReadbackGate, TestPointExportGate, build_default_gate_pipeline,
+    drc_violation_key,
 )
 
 GATE_IDS = ("explicit_save", "reopen_readback", "ratline_zero", "detailed_drc", "testpoint_export")
@@ -338,6 +339,70 @@ class FakeDftBackend:
         return TestPointReport(entries=tuple(entries), complete=True)
 
 
+class StubVerificationGate:
+    """A caller-supplied gate that reports a fixed status and records its calls."""
+
+    def __init__(self, gate_id: str, *, status: GateStatus = "pass", message: str = "") -> None:
+        self._gate_id = gate_id
+        self._status = status
+        self._message = message
+        self.calls: list[GateContext] = []
+
+    @property
+    def gate_id(self) -> str:
+        return self._gate_id
+
+    def run(self, context: GateContext) -> GateResult:
+        self.calls.append(context)
+        return GateResult(gate_id=self._gate_id, status=self._status, message=self._message)
+
+
+class RecordingDrcBackend(FakeDftBackend):
+    """Backend double that records every native DRC profile it is asked to run."""
+
+    def __init__(self, board: RawBoard) -> None:
+        super().__init__(board)
+        self.drc_profiles: list[DrcProfile] = []
+
+    def detailed_drc(self, session: EditorSession, profile: DrcProfile) -> DrcReport:
+        self.drc_profiles.append(profile)
+        return super().detailed_drc(session, profile)
+
+
+class ReopenedUuidBackend(FakeDftBackend):
+    """Backend double whose non-writable reopen session observes another PCB UUID."""
+
+    def __init__(self, board: RawBoard, *, reopened_pcb_uuid: str) -> None:
+        super().__init__(board)
+        self._reopened_pcb_uuid = reopened_pcb_uuid
+
+    def read_board(self, session: EditorSession) -> RawBoard:
+        board = super().read_board(session)
+        if session.writable:
+            return board
+        return board.model_copy(update={"pcb_uuid": self._reopened_pcb_uuid})
+
+
+class PadDiameterReadbackBackend(FakeDftBackend):
+    """Backend double whose reopened pads carry an explicitly sized diameter."""
+
+    def __init__(self, board: RawBoard, *, pad_width_mil: float, pad_height_mil: float) -> None:
+        super().__init__(board)
+        self._pad_width_mil = pad_width_mil
+        self._pad_height_mil = pad_height_mil
+
+    def readback(self, session: EditorSession, receipt: WriteReceipt) -> Readback:
+        readback = super().readback(session, receipt)
+        pads = tuple(
+            IrPad(
+                id=point.pad_id, net=point.net, layer=point.layer, x=point.x, y=point.y,
+                width=self._pad_width_mil, height=self._pad_height_mil, pad_type=point.pad_type,
+            )
+            for point in receipt.testpoints
+        )
+        return readback.model_copy(update={"pads": pads})
+
+
 def staged_project(root: Path) -> StagedProject:
     return StagedProject(
         source_path=root / "source.eprj3",
@@ -434,6 +499,30 @@ class ReopenReadbackGateTest(GateFixture):
 
     def test_coordinate_within_tolerance_and_exact_evidence_passes(self) -> None:
         backend = FakeDftBackend(self.board, readback_shift=TOLERANCE_MIL / 2)
+        self.assertEqual(ReopenReadbackGate().run(self.context(backend=backend)).status, "pass")
+
+    def test_pad_diameter_drift_beyond_tolerance_fails(self) -> None:
+        expected = self.receipt.pad_diameter_mil
+        drift = TOLERANCE_MIL + 0.01
+        cases = {
+            "width": (expected + drift, expected),
+            "height": (expected, expected + drift),
+        }
+        for label, (width, height) in cases.items():
+            with self.subTest(axis=label):
+                backend = PadDiameterReadbackBackend(
+                    self.board, pad_width_mil=width, pad_height_mil=height,
+                )
+                result = ReopenReadbackGate().run(self.context(backend=backend))
+                self.assertEqual(result.status, "fail")
+                self.assertIn("does not match", result.message)
+
+    def test_pad_diameter_within_tolerance_passes(self) -> None:
+        expected = self.receipt.pad_diameter_mil
+        offset = TOLERANCE_MIL / 2
+        backend = PadDiameterReadbackBackend(
+            self.board, pad_width_mil=expected + offset, pad_height_mil=expected - offset,
+        )
         self.assertEqual(ReopenReadbackGate().run(self.context(backend=backend)).status, "pass")
 
 
@@ -549,6 +638,38 @@ class DetailedDrcGateTest(GateFixture):
         )
         self.assertEqual(result.status, "fail")
         self.assertIn(known.id, result.message)
+
+    def test_severity_escalation_fails_even_with_an_otherwise_equal_violation(self) -> None:
+        warning = DrcViolation(
+            id="native-drc:severity:0", rule_id="Clearance", message="track to pad",
+            object_ids=("T1", "P1"), net_names=("SIG",), severity="warning",
+        )
+        escalated = warning.model_copy(update={"severity": "error"})
+        self.assertNotEqual(drc_violation_key(warning), drc_violation_key(escalated))
+        backend = FakeDftBackend(
+            self.board, drc_reports=[DrcReport(status="COMPLETE", violations=(escalated,))],
+        )
+        result = DetailedDrcGate().run(
+            self.context(backend=backend, baseline_drc_ids=(drc_violation_key(warning),)),
+        )
+        self.assertEqual(result.status, "fail")
+        self.assertIn(escalated.id, result.message)
+
+    def test_changed_net_names_fail_even_with_an_otherwise_equal_violation(self) -> None:
+        baseline = DrcViolation(
+            id="native-drc:net:0", rule_id="Clearance", message="track to pad",
+            object_ids=("T1", "P1"), net_names=("SIG",), severity="error",
+        )
+        shifted = baseline.model_copy(update={"net_names": ("OTHER",)})
+        self.assertNotEqual(drc_violation_key(baseline), drc_violation_key(shifted))
+        backend = FakeDftBackend(
+            self.board, drc_reports=[DrcReport(status="COMPLETE", violations=(shifted,))],
+        )
+        result = DetailedDrcGate().run(
+            self.context(backend=backend, baseline_drc_ids=(drc_violation_key(baseline),)),
+        )
+        self.assertEqual(result.status, "fail")
+        self.assertIn(shifted.id, result.message)
 
 
 class TestPointExportGateTest(GateFixture):
@@ -713,6 +834,112 @@ class DftApplyTransactionTest(unittest.TestCase):
             self.fail("The L4 transaction must keep its write receipt")
         self.assertEqual(len(result.receipt.tracks), 1)
         self.assertEqual(len(result.receipt.silkscreen), 1)
+
+    def test_custom_pipeline_cannot_replace_the_core_testpoint_export_gate(self) -> None:
+        source = self.new_source()
+        out = self.output_path("bypass-testpoint-export.eprj3")
+        fake = StubVerificationGate("testpoint_export")
+        pipeline = GatePipeline()
+        pipeline.register(fake)
+
+        result = run_dft_apply(
+            source, out_project=out, backend=FakeDftBackend(l3_board(), export_complete=False),
+            net_names=("SIG",), gate_pipeline=pipeline,
+        )
+
+        self.assertEqual(result.status, "rejected")
+        self.assertFalse(result.delivered)
+        self.assertFalse(out.exists())
+        self.assertEqual(fake.calls, [])
+        if result.verification is None:
+            self.fail("A rejected transaction must retain its verification report")
+        self.assertEqual(tuple(gate.gate_id for gate in result.verification.results), GATE_IDS)
+        export = next(
+            gate for gate in result.verification.results if gate.gate_id == "testpoint_export"
+        )
+        self.assertEqual(export.status, "error")
+        self.assertFalse(export.complete)
+        self.assertIn("Testpoint export was incomplete", export.message)
+        self.assertIn("Verification error", "\n".join(result.errors))
+
+    def test_custom_non_core_gate_runs_and_is_retained(self) -> None:
+        source = self.new_source()
+        out = self.output_path("dfm-extra.eprj3")
+        extra = StubVerificationGate("dfm_extra", message="DFM advisory")
+        pipeline = GatePipeline()
+        pipeline.register(RatlineZeroGate(poll_attempts=2, poll_delay_s=0.0))
+        pipeline.register(extra)
+
+        result = run_dft_apply(
+            source, out_project=out, backend=FakeDftBackend(l3_board()),
+            net_names=("SIG",), gate_pipeline=pipeline,
+        )
+
+        self.assertEqual(result.status, "delivered")
+        self.assertTrue(result.delivered)
+        self.assertTrue(out.is_dir())
+        if result.verification is None:
+            self.fail("A delivered transaction must retain its verification report")
+        self.assertEqual(
+            tuple(gate.gate_id for gate in result.verification.results),
+            (*GATE_IDS, "dfm_extra"),
+        )
+        retained = result.verification.results[-1]
+        self.assertEqual(retained.status, "pass")
+        self.assertEqual(retained.message, "DFM advisory")
+        self.assertEqual(len(extra.calls), 1)
+        self.assertTrue(extra.calls[0].reopened_from_disk)
+        self.assertIsNotNone(extra.calls[0].receipt)
+
+    def test_reopened_pcb_uuid_must_match_the_written_snapshot(self) -> None:
+        source = self.new_source()
+        out = self.output_path("pcb-uuid.eprj3")
+        backend = ReopenedUuidBackend(l3_board(), reopened_pcb_uuid="pcb-other")
+
+        result = run_dft_apply(
+            source, out_project=out, backend=backend, net_names=("SIG",),
+            gate_pipeline=build_default_gate_pipeline(poll_attempts=2, poll_delay_s=0.0),
+        )
+
+        self.assertEqual(result.status, "rejected")
+        self.assertFalse(result.delivered)
+        self.assertFalse(out.exists())
+        self.assertIn(
+            "Reopened PCB UUID differs from the written PCB", "\n".join(result.errors),
+        )
+
+    def test_subset_drc_profile_never_replaces_full_native_drc(self) -> None:
+        source = self.new_source()
+        out = self.output_path("subset-drc.eprj3")
+        backend = RecordingDrcBackend(l3_board())
+        subset = DrcProfile(rule_ids=("subset-rule",))
+
+        result = run_dft_apply(
+            source, out_project=out, backend=backend, net_names=("SIG",),
+            drc_profile=subset,
+            gate_pipeline=build_default_gate_pipeline(poll_attempts=2, poll_delay_s=0.0),
+        )
+
+        self.assertEqual(result.status, "delivered")
+        self.assertTrue(result.delivered)
+        self.assertEqual(
+            [profile.rule_ids for profile in backend.drc_profiles],
+            [(), (), ("subset-rule",)],
+        )
+        if result.verification is None:
+            self.fail("A delivered transaction must retain its verification report")
+        self.assertEqual(
+            tuple(gate.gate_id for gate in result.verification.results),
+            (*GATE_IDS, "additional_drc"),
+        )
+        core = next(
+            gate for gate in result.verification.results if gate.gate_id == "detailed_drc"
+        )
+        additional = next(
+            gate for gate in result.verification.results if gate.gate_id == "additional_drc"
+        )
+        self.assertEqual(core.status, "pass")
+        self.assertEqual(additional.status, "pass")
 
     def test_reuse_only_board_is_not_published(self) -> None:
         source = self.new_source()

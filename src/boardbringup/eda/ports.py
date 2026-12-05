@@ -74,6 +74,7 @@ class ValidatedWritePlan(FrozenModel):
     tracks: tuple[IrTrack, ...] = ()
     silkscreen: tuple[SilkscreenWrite, ...] = ()
     evidence_ids: tuple[str, ...] = Field(min_length=1)
+    pad_diameter_mil: float = Field(default=40.0, gt=0)
 
     @model_validator(mode="after")
     def check_snapshot_and_native_types(self) -> ValidatedWritePlan:
@@ -92,6 +93,7 @@ class WriteReceipt(FrozenModel):
     tracks: tuple[IrTrack, ...] = ()
     silkscreen: tuple[SilkscreenWrite, ...] = ()
     evidence_ids: tuple[str, ...] = ()
+    pad_diameter_mil: float = Field(default=40.0, gt=0)
 
 
 class Readback(FrozenModel):

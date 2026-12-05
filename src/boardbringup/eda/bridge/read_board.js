@@ -163,7 +163,16 @@ return (async () => {
         const rootKeys = receipt
             ? ["plan_id", "snapshot_id", "created_ids", "testpoints", "tracks", "silkscreen", "evidence_ids"]
             : ["plan_id", "snapshot_id", "nets", "testpoints", "tracks", "silkscreen", "evidence_ids"];
-        const root = objectRecord(value, label, rootKeys);
+        const root = objectRecord(value, label, [...rootKeys, "pad_diameter_mil"]);
+        const wireDiameter = Object.hasOwn(root, "pad_diameter_mil")
+            ? positive(root.pad_diameter_mil, `${label}.pad_diameter_mil`) : undefined;
+        const argDiameter = Object.hasOwn(args, "padDiameterMil")
+            ? positive(args.padDiameterMil, "padDiameterMil") : undefined;
+        if (wireDiameter !== undefined && argDiameter !== undefined && wireDiameter !== argDiameter) {
+            throw new Error(`${label}: pad diameter disagrees with padDiameterMil`);
+        }
+        // Older requests omitted both fields and used the 40 mil default.
+        const padDiameterMil = argDiameter ?? wireDiameter ?? 40.0;
         for (const key of ["testpoints", "tracks", "silkscreen"]) {
             if (!Array.isArray(root[key])) throw new Error(`${label}.${key}: expected an array`);
         }
@@ -219,7 +228,7 @@ return (async () => {
         if (testpoints.length + tracks.length + silkscreen.length === 0) {
             throw new Error(`${label}: must contain at least one primitive`);
         }
-        return {testpoints, tracks, silkscreen, nets};
+        return {testpoints, tracks, silkscreen, nets, padDiameterMil};
     };
     const allNativePads = async () => {
         const [standalone, components] = await Promise.all([
@@ -269,10 +278,13 @@ return (async () => {
             height: positive(string.getState_FontSize(), `${id} height`)};
     };
     const nearPoint = (first, second) => Math.hypot(first[0] - second[0], first[1] - second[1]) <= 0.11;
-    const verifyPad = (actual, expected) => {
+    const verifyPad = (actual, expected, padDiameterMil) => {
         if (actual.net !== expected.net || actual.layer !== expected.layer ||
                 !nearPoint([actual.x, actual.y], [expected.x, expected.y])) {
             throw new Error(`${actual.id}: native TEST pad does not match requested net/layer/position`);
+        }
+        if (Math.abs(actual.width - padDiameterMil) > 0.11 || Math.abs(actual.height - padDiameterMil) > 0.11) {
+            throw new Error(`${actual.id}: native TEST pad dimensions ${actual.width} x ${actual.height} mil do not match ${padDiameterMil} mil`);
         }
     };
     const verifyTrack = (actual, expected) => {
@@ -371,7 +383,7 @@ return (async () => {
     if (operation === "apply_write_plan") {
         // Validate the entire data-only plan before creating the first primitive.
         const plan = validatePrimitives(args.plan, "plan");
-        const d = positive(args.padDiameterMil ?? 40.0, "padDiameterMil");
+        const d = plan.padDiameterMil;
         const [nativeNets, nativePads] = await Promise.all([
             eda.pcb_Net.getAllNetsName(), allNativePads()
         ]);
@@ -401,6 +413,7 @@ return (async () => {
             usedIds.add(id);
             created_ids.push(id);
         };
+        const pads = [];
         const testpoints = [];
         const tracks = [];
         const silkscreen = [];
@@ -412,8 +425,9 @@ return (async () => {
             const actual = await eda.pcb_PrimitivePad.get(created.getState_PrimitiveId());
             if (!actual) throw new Error(`${identity(created)}: created TEST pad is missing`);
             const record = padRecord(actual);
-            verifyPad(record, tp);
+            verifyPad(record, tp, d);
             register(created, actual);
+            pads.push(record);
             testpoints.push(testpointRecord(record));
         }
         for (const trk of plan.tracks) {
@@ -440,7 +454,7 @@ return (async () => {
             register(created, actual);
             silkscreen.push(record);
         }
-        return {created_ids, testpoints, tracks, silkscreen};
+        return {created_ids, pads, testpoints, tracks, silkscreen};
     }
     if (operation === "readback_receipt") {
         const receipt = validatePrimitives(args.receipt, "receipt", true);
@@ -458,7 +472,7 @@ return (async () => {
                 if (record.id !== tp.pad_id || tp.id !== `tp:${record.id}`) {
                     throw new Error(`${tp.pad_id}: TEST pad identity does not match receipt`);
                 }
-                verifyPad(record, tp);
+                verifyPad(record, tp, receipt.padDiameterMil);
                 pads.push(record);
                 testpoints.push(testpointRecord(record));
             } catch (err) {
@@ -495,16 +509,37 @@ return (async () => {
     if (operation !== "read_board") throw new Error(`Unsupported bridge operation: ${operation}`);
 
     const [standalone, nativeComponents, lines, nativeVias, nativePours,
-        nativePoured, nativeFills, nativeRegions, nativeNets, nativeArcs, nativePolylines] = await Promise.all([
+        nativePoured, nativeFills, nativeRegions, nativeNets, nativeArcs, nativePolylines, nativeStrings] = await Promise.all([
         eda.pcb_PrimitivePad.getAll(), eda.pcb_PrimitiveComponent.getAll(),
         eda.pcb_PrimitiveLine.getAll(), eda.pcb_PrimitiveVia.getAll(),
         eda.pcb_PrimitivePour.getAll(), eda.pcb_PrimitivePoured.getAll(),
         eda.pcb_PrimitiveFill.getAll(), eda.pcb_PrimitiveRegion.getAll(),
-        eda.pcb_Net.getAllNetsName(), eda.pcb_PrimitiveArc.getAll(), eda.pcb_PrimitivePolyline.getAll()
+        eda.pcb_Net.getAllNetsName(), eda.pcb_PrimitiveArc.getAll(), eda.pcb_PrimitivePolyline.getAll(),
+        eda.pcb_PrimitiveString.getAll()
     ]);
     for (const collection of [standalone, nativeComponents, lines, nativeVias,
-        nativePours, nativePoured, nativeFills, nativeRegions, nativeNets, nativeArcs, nativePolylines]) {
+        nativePours, nativePoured, nativeFills, nativeRegions, nativeNets, nativeArcs, nativePolylines,
+        nativeStrings]) {
         if (!Array.isArray(collection)) throw new Error("Primitive/net API returned no array");
+    }
+    for (const string of nativeStrings) {
+        const layer = canonicalLayer(string.getState_Layer());
+        if (layer !== "TopSilkscreen" && layer !== "BottomSilkscreen") continue;
+        const id = `string:${identity(string)}`;
+        const rawX = string.getState_X();
+        const rawY = string.getState_Y();
+        const rawText = string.getState_Text();
+        const rawSize = string.getState_FontSize();
+        const rawRotation = string.getState_Rotation?.();
+        const record = {id, kind: "string", layer,
+            x: Number.isFinite(rawX) ? rawX : null, y: Number.isFinite(rawY) ? rawY : null,
+            text: typeof rawText === "string" ? rawText : null,
+            font_size: Number.isFinite(rawSize) && rawSize > 0 ? rawSize : null,
+            rotation: Number.isFinite(rawRotation) ? rawRotation : null};
+        if ([record.x, record.y, record.text, record.font_size].includes(null)) {
+            warnings.push(`${id}: native text geometry unavailable`);
+        }
+        opaqueRecords.push(record);
     }
     const pins = await Promise.all(nativeComponents.map(component => component.getAllPins()));
     const padOwner = new Map();
@@ -554,28 +589,6 @@ return (async () => {
         if (hole == null) return 0;
         return size(Array.isArray(hole) ? hole[1] : hole, label);
     };
-    const pads = [...allPads.values()].map(pad => {
-        const id = identity(pad);
-        const shape = pad.getState_Pad?.();
-        const polygon = String(shape?.[0]).toUpperCase() === "POLYGON";
-        const padType = pad.getState_PadType?.();
-        return {id, component_id: padOwner.get(id) ?? null,
-            number: textOrNull(pad.getState_PadNumber?.()), net: textOrNull(pad.getState_Net?.()),
-            layer: layerName(pad.getState_Layer()),
-            x: number(pad.getState_X(), `${id} x`), y: number(pad.getState_Y(), `${id} y`),
-            width: polygon ? 0 : size(shape?.[1] ?? 0, `${id} width`),
-            height: polygon ? 0 : size(shape?.[2] ?? 0, `${id} height`),
-            hole_diameter: holeDiameter(pad.getState_Hole?.(), `${id} hole`),
-            rotation: number(pad.getState_Rotation?.() ?? 0, `${id} rotation`),
-            shape: String(shape?.[0] ?? "unknown"),
-            pad_type: padType === 1 ? "TEST" : String(padType ?? "unknown")};
-    });
-    const testpoints = pads.filter(pad => pad.pad_type === "TEST" && pad.net !== null)
-        .map(pad => ({id: `tp:${pad.id}`, pad_id: pad.id, net: pad.net,
-            layer: pad.layer, x: pad.x, y: pad.y, pad_type: "TEST"}));
-    for (const pad of pads.filter(pad => pad.pad_type === "TEST" && pad.net === null)) {
-        warnings.push(`${pad.id}: unconnected TEST pad omitted from testpoint list`);
-    }
     const tracks = [];
     for (const line of lines) {
         const id = identity(line);
@@ -704,6 +717,112 @@ return (async () => {
         }
         return [minX, minY, maxX, maxY];
     };
+    const padPolygonRecord = (pad, polygon) => {
+        const record = {id: `pad-polygon:${pad.id}`, kind: "pad_polygon", pad_id: pad.id, layer: pad.layer};
+        // Native getState_Pad returns the board-space path in mil. The editor
+        // has already applied component placement and pad rotation to it.
+        const source = polygon?.getSource?.() ?? polygon;
+        const checkSegments = path => {
+            for (const item of path) {
+                if (Array.isArray(item)) checkSegments(item);
+                else if (typeof item === "string" && ["ARC", "CARC", "C"].includes(item.toUpperCase())) {
+                    throw new Error("curved polygon pad segment cannot be bounded from vertices");
+                }
+            }
+        };
+        try {
+            if (!Array.isArray(source)) throw new Error("native polygon source unavailable");
+            if (source[0] === "CIRCLE" && source.length === 4) {
+                const x = number(source[1], "circle x");
+                const y = number(source[2], "circle y");
+                const radius = positive(source[3], "circle radius");
+                const bounds = [x - radius, y - radius, x + radius, y + radius];
+                if (!bounds.every(Number.isFinite)) throw new Error("circle bounds are not finite");
+                return {...record, bounding_box: bounds};
+            }
+            checkSegments(source);
+            const vertices = polygonPoints(source, record.id);
+            const bounds = boundingBox(vertices);
+            if (vertices.length < 3 || !bounds || !bounds.every(Number.isFinite) ||
+                    bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
+                throw new Error("native polygon has no finite two-dimensional bounds");
+            }
+            return {...record, vertices, bounding_box: bounds};
+        } catch (error) {
+            warnings.push(`${record.id}: ${String(error?.message ?? error)}`);
+            return {...record, unavailable: true};
+        }
+    };
+    const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    const pinHull = pads => {
+        if (pads.length < 3) return [];
+        const sorted = [...pads].sort((a, b) => a.x - b.x || a.y - b.y);
+        const half = points => {
+            const hull = [];
+            for (const point of points) {
+                while (hull.length >= 2 && cross(hull[hull.length - 2], hull[hull.length - 1], point) <= 0) {
+                    hull.pop();
+                }
+                hull.push(point);
+            }
+            return hull.slice(0, -1);
+        };
+        return [...half(sorted), ...half(sorted.reverse())];
+    };
+    const padHasOpenMask = (pad, record) => {
+        const expansion = pad.getState_SolderMaskAndPasteMaskExpansion?.();
+        const open = value => Number.isFinite(value) && value >= 0;
+        // Negative expansion reduces the usable area. Missing mask evidence
+        // cannot certify the nominal probe area checked by L1.
+        if (record.layer === "TopLayer") return open(expansion?.topSolderMask);
+        if (record.layer === "BottomLayer") return open(expansion?.bottomSolderMask);
+        // MultiLayer is selectable from either side, so both faces must be open.
+        return record.layer === "MultiLayer" && record.hole_diameter > 0 &&
+            open(expansion?.topSolderMask) && open(expansion?.bottomSolderMask);
+    };
+    const pads = [...allPads.values()].map(pad => {
+        const id = identity(pad);
+        const shape = pad.getState_Pad?.();
+        const polygon = String(shape?.[0]).toUpperCase() === "POLYGON";
+        const padType = pad.getState_PadType?.();
+        const record = {id, component_id: padOwner.get(id) ?? null,
+            number: textOrNull(pad.getState_PadNumber?.()), net: textOrNull(pad.getState_Net?.()),
+            layer: layerName(pad.getState_Layer()),
+            x: number(pad.getState_X(), `${id} x`), y: number(pad.getState_Y(), `${id} y`),
+            width: polygon ? 0 : size(shape?.[1] ?? 0, `${id} width`),
+            height: polygon ? 0 : size(shape?.[2] ?? 0, `${id} height`),
+            hole_diameter: holeDiameter(pad.getState_Hole?.(), `${id} hole`),
+            rotation: number(pad.getState_Rotation?.() ?? 0, `${id} rotation`),
+            shape: String(shape?.[0] ?? "unknown"),
+            pad_type: padType === 1 ? "TEST" : String(padType ?? "unknown"), exposed: false};
+        if (polygon) opaqueRecords.push(padPolygonRecord(record, shape[1]));
+        return record;
+    });
+    const padsById = new Map(pads.map(pad => [pad.id, pad]));
+    const concealed = new Set();
+    const packageWithCoveredPins = /(?:^|[^a-z])(?:[a-z]*bga|[a-z]*lga|[a-z]*wlcsp|flip[- ]?chip)(?![a-z])/i;
+    for (const component of components) {
+        const ownedPads = component.pad_ids.map(id => padsById.get(id));
+        const hull = pinHull(ownedPads);
+        const covered = packageWithCoveredPins.test(`${component.footprint ?? ""} ${component.value}`);
+        for (const pad of ownedPads) {
+            // Perimeter leads remain eligible. Interior pins and area-array
+            // contacts can sit under the component body, even with open mask.
+            const enclosed = hull.length >= 3 && hull.every((start, index) =>
+                cross(start, hull[(index + 1) % hull.length], pad) > 0);
+            if (covered || enclosed) concealed.add(pad.id);
+        }
+    }
+    for (const record of pads) {
+        const pad = allPads.get(record.id);
+        record.exposed = !concealed.has(record.id) && padHasOpenMask(pad, record);
+    }
+    const testpoints = pads.filter(pad => pad.pad_type === "TEST" && pad.net !== null)
+        .map(pad => ({id: `tp:${pad.id}`, pad_id: pad.id, net: pad.net,
+            layer: pad.layer, x: pad.x, y: pad.y, pad_type: "TEST"}));
+    for (const pad of pads.filter(pad => pad.pad_type === "TEST" && pad.net === null)) {
+        warnings.push(`${pad.id}: unconnected TEST pad omitted from testpoint list`);
+    }
     const geometry = primitive => {
         const id = identity(primitive);
         const polygon = primitive.getState_Polygon?.() ?? primitive.getState_ComplexPolygon?.();

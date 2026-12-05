@@ -62,6 +62,7 @@ def _candidate(
 def make_write_plan(
     snapshot_id: str, nets: tuple[NetRef, ...], testpoints: tuple[IrTestPoint, ...],
     tracks: tuple[IrTrack, ...], silkscreen: tuple[SilkscreenWrite, ...], evidence_ids: tuple[str, ...],
+    pad_diameter_mil: float = 40.0,
 ) -> ValidatedWritePlan:
     """Hash canonical, ordered structured writes without executable payloads."""
     plan = ValidatedWritePlan(
@@ -70,7 +71,7 @@ def make_write_plan(
         testpoints=tuple(sorted(testpoints, key=lambda point: point.id)),
         tracks=tuple(sorted(tracks, key=lambda track: track.id)),
         silkscreen=tuple(sorted(silkscreen, key=lambda silk: silk.id)),
-        evidence_ids=tuple(sorted(set(evidence_ids))),
+        evidence_ids=tuple(sorted(set(evidence_ids))), pad_diameter_mil=pad_diameter_mil,
     )
     canonical = json.dumps(plan.model_dump(mode="json", exclude={"plan_id"}),
                            sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
@@ -82,7 +83,7 @@ def reserve_write_plan(index: BoardGeometryIndex, plan: ValidatedWritePlan) -> N
     for point in plan.testpoints:
         index.reserve_pad(IrPad(
             id=point.pad_id, net=point.net, layer=point.layer, x=point.x, y=point.y,
-            width=index.config.pad_diameter_mil, height=index.config.pad_diameter_mil,
+            width=plan.pad_diameter_mil, height=plan.pad_diameter_mil,
             shape="ROUND", pad_type="TEST", exposed=True,
         ))
     for track in plan.tracks:
@@ -132,7 +133,7 @@ class L1ExposedPadStrategy:
                        (_evidence(ir, "pads", pad.id),), pad.layer, (pad.x, pad.y))
             for pad in sorted(ir.pads, key=lambda pad: (-(pad.hole_diameter > 0), -pad.width * pad.height, pad.id))
             if pad.net is not None and pad.net in refs and pad.pad_type.upper() != "TEST"
-            and pad.exposed is not False and _matches_side(pad.layer, request.side)
+            and pad.exposed is True and _matches_side(pad.layer, request.side)
             and (pad.hole_diameter > 0 or max(pad.width, pad.height) >= self.config.min_exposed_pad_size_mil)
         )
         return PlacementPlan(snapshot_id=ir.snapshot_id, candidates=candidates,
@@ -244,6 +245,7 @@ class _GeometryStrategy:
             tuple(track for write in writes for track in write.tracks),
             tuple(silk for write in writes for silk in write.silkscreen),
             tuple(evidence for write in writes for evidence in write.evidence_ids),
+            pad_diameter_mil=self.config.pad_diameter_mil,
         ) if writes else None
         return PlacementPlan(snapshot_id=ir.snapshot_id, candidates=tuple(candidates),
                              write_plan=combined, warnings=tuple(sorted(set(diagnostics))))
@@ -270,7 +272,8 @@ class L3DirectTestPointStrategy(_GeometryStrategy):
             candidate = _candidate(ir, self.metadata, net, (anchor.object_id,),
                                    (_evidence(ir, "tracks", anchor.object_id),), "TopLayer", anchor.position)
             point = self._point(ir, candidate)
-            write = make_write_plan(ir.snapshot_id, (net,), (point,), (), (), candidate.evidence_ids)
+            write = make_write_plan(ir.snapshot_id, (net,), (point,), (), (), candidate.evidence_ids,
+                                    pad_diameter_mil=self.config.pad_diameter_mil)
             return candidate, write, ()
         return None, None, (*sorted(reasons), "NO_SAFE_SITE")
 
@@ -322,16 +325,22 @@ class L4ShortStubTestPointStrategy(_GeometryStrategy):
                     point = self._point(ir, candidate)
                     track = IrTrack(id=point.id + "-stub", net=net.name, layer="TopLayer",
                                     start=anchor.position, end=(x, y), width=self.config.track_width_mil)
-                    silk: tuple[SilkscreenWrite, ...] = ()
+                    write = make_write_plan(
+                        ir.snapshot_id, (net,), (point,), (track,), (), evidence,
+                        pad_diameter_mil=self.config.pad_diameter_mil,
+                    )
                     if self.config.require_silkscreen:
                         local = index.fork()
-                        reserve_write_plan(local, make_write_plan(ir.snapshot_id, (net,), (point,), (track,), (), evidence))
+                        reserve_write_plan(local, write)
                         label = self._silkscreen(local, point)
                         if label is None:
                             reasons.add("SILKSCREEN_COLLISION")
                             continue
-                        silk = (label,)
-                    return candidate, make_write_plan(ir.snapshot_id, (net,), (point,), (track,), silk, evidence), ()
+                        write = make_write_plan(
+                            ir.snapshot_id, (net,), (point,), (track,), (label,), evidence,
+                            pad_diameter_mil=self.config.pad_diameter_mil,
+                        )
+                    return candidate, write, ()
         return None, None, (*sorted(reasons), "NO_SAFE_SITE")
 
 

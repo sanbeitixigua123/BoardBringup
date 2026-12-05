@@ -77,6 +77,10 @@ class GatePipeline:
     def __init__(self) -> None:
         self._gates: dict[str, VerificationGate] = {}
 
+    @property
+    def gates(self) -> tuple[VerificationGate, ...]:
+        return tuple(self._gates.values())
+
     def register(self, gate: VerificationGate) -> None:
         gate_id = gate.gate_id
         if not gate_id:
