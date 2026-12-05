@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "boardbringup"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.0", "PyYAML>=6.0"]
+
+[project.scripts]
+boardbringup = "boardbringup.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+boardbringup = ["eda/bridge/*.js"]
