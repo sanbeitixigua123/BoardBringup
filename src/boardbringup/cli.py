@@ -266,8 +266,10 @@ def _add_bringup_arguments(parser: argparse.ArgumentParser, *, export: bool = Fa
                         help="API base URL (defaults to BOARDBRINGUP_LLM_BASE_URL if set)")
     parser.add_argument("--llm-model", default=None,
                         help="Model name (defaults to BOARDBRINGUP_LLM_MODEL if set)")
-    parser.add_argument("--llm-api-key-env", default="BOARDBRINGUP_LLM_API_KEY", metavar="NAME",
-                        help="Environment variable holding the API key (default: %(default)s)")
+    parser.add_argument("--llm-api-key-env", default=None, metavar="NAME",
+                        help="Environment variable holding the API key (defaults to "
+                             "BOARDBRINGUP_LLM_API_KEY only when --llm-base-url does not "
+                             "override BOARDBRINGUP_LLM_BASE_URL)")
     parser.add_argument("--llm-timeout", type=float, default=15.0, metavar="SECONDS",
                         help="LLM request timeout in seconds (default: %(default)s)")
     if export:
@@ -296,14 +298,22 @@ def _diagnosis_summary(state: BringupState) -> str:
 
 
 def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
-    base_url = options.llm_base_url or os.environ.get("BOARDBRINGUP_LLM_BASE_URL")
-    model = options.llm_model or os.environ.get("BOARDBRINGUP_LLM_MODEL")
+    env_base_url = os.environ.get("BOARDBRINGUP_LLM_BASE_URL")
+    env_model = os.environ.get("BOARDBRINGUP_LLM_MODEL")
+    base_url = options.llm_base_url or env_base_url
+    model = options.llm_model or env_model
     llm_client = None
     if base_url and model:
+        if options.llm_api_key_env is not None:
+            api_key = os.environ.get(options.llm_api_key_env) or None
+        elif options.llm_base_url is not None and options.llm_base_url != env_base_url:
+            api_key = None
+        else:
+            api_key = os.environ.get("BOARDBRINGUP_LLM_API_KEY") or None
         llm_client = OpenAICompatibleLLMClient(
             base_url=base_url,
             model=model,
-            api_key=os.environ.get(options.llm_api_key_env) or None,
+            api_key=api_key,
             timeout=options.llm_timeout,
         )
     elif base_url or model:

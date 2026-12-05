@@ -57,7 +57,7 @@ _SCRIPT = r'''"use strict";
       const matchingOptions = [...optionIndex.values()].filter(option => option.net_names.includes(netName));
       const allowedMatch = safe ? undefined : matchingOptions.find(option => !option.requires_power);
       const match = allowedMatch ?? matchingOptions[0];
-      if (match) {
+      if (match && menu.value !== match.option_id) {
         menu.value = match.option_id;
         menu.dispatchEvent(new Event("change"));
       }
