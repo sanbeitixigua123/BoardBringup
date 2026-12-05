@@ -10,7 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from boardbringup.eda.lceda_cli import LcedaCliBackend, source_sha256, stage_writable_copy
+from boardbringup.eda.lceda_cli import (
+    LcedaCliBackend, _resolve_staging_source, source_sha256, stage_writable_copy,
+)
 from boardbringup.eda.ports import DrcProfile, EDABackend, EditorSession, StagedProject, WriteReceipt
 from boardbringup.ir.models import BoardSelector, FrozenModel
 from boardbringup.ir.normalize import normalize_raw_board
@@ -148,7 +150,8 @@ def run_dft_apply(
     receipt: WriteReceipt | None = None
     verification: VerificationReport | None = None
     cleanup: Callable[[], tuple[str, ...]] | None = None
-    source = source_project.expanduser()
+    source_path = source_project.expanduser()
+    source_root = source_path
     initial_sha256 = ""
     scratch: Path | None = None
     target: Path | None = None
@@ -159,11 +162,12 @@ def run_dft_apply(
     phase = "Preflight"
 
     try:
-        if _is_link(source):
-            raise ValueError(f"Source must not be a symlink or reparse point: {source}")
-        source = source.resolve(strict=True)
-        initial_sha256 = source_sha256(source)
-        target = _validate_delivery_target(source, out_project)
+        if _is_link(source_path):
+            raise ValueError(f"Source must not be a symlink or reparse point: {source_path}")
+        source_root = _resolve_staging_source(source_path).resolve(strict=True)
+        source_path = source_path.resolve(strict=True)
+        initial_sha256 = source_sha256(source_root)
+        target = _validate_delivery_target(source_root, out_project)
         full_drc = DrcProfile()
         adapter = backend if backend is not None else LcedaCliBackend()
         custom_gates = gate_pipeline.gates if gate_pipeline is not None else ()
@@ -183,11 +187,11 @@ def run_dft_apply(
             pipeline.register(_AdditionalDrcGate(drc_profile))
 
         phase = "Staging"
-        staged, cleanup = (stage_fn or stage_writable_copy)(source, selector)
+        staged, cleanup = (stage_fn or stage_writable_copy)(source_path, selector)
         staged_path = staged.staged_path.resolve(strict=True)
-        if (_is_link(staged.staged_path) or staged.source_path != source or
-                staged.source_sha256 != initial_sha256 or staged_path.samefile(source) or
-                staged_path.is_relative_to(source) or source.is_relative_to(staged_path) or
+        if (_is_link(staged.staged_path) or staged.source_path != source_root or
+                staged.source_sha256 != initial_sha256 or staged_path.samefile(source_root) or
+                staged_path.is_relative_to(source_root) or source_root.is_relative_to(staged_path) or
                 target.is_relative_to(staged_path) or staged_path.is_relative_to(target) or
                 source_sha256(staged_path) != initial_sha256):
             raise ValueError("Staging must provide an independent copy of the original project")
@@ -247,12 +251,12 @@ def run_dft_apply(
                     errors.append(f"Required verification gates missing: {', '.join(sorted(missing))}")
 
         phase = "Source verification"
-        _check_source(source, initial_sha256)
+        _check_source(source_root, initial_sha256)
         if not errors and plan.write_plan is None:
             status = "reuse_only" if plan.decisions and not plan.refusals else "refused"
         elif not errors and verification is not None and verification.passed and verified_sha256 is not None:
             phase = "Prepare delivery"
-            target = _validate_delivery_target(source, out_project)
+            target = _validate_delivery_target(source_root, out_project)
             _create_output_parents(target.parent, created_parents)
             scratch = Path(tempfile.mkdtemp(prefix=".boardbringup-delivery-", dir=target.parent))
             payload = scratch / staged_path.name
@@ -270,8 +274,8 @@ def run_dft_apply(
             _cleanup_staging(cleanup_staged, errors, warnings)
             if not errors:
                 phase = "Commit delivery"
-                _check_source(source, initial_sha256)
-                if _validate_delivery_target(source, out_project) != target:
+                _check_source(source_root, initial_sha256)
+                if _validate_delivery_target(source_root, out_project) != target:
                     raise ValueError("Output target changed before delivery")
                 if payload.is_dir():
                     payload.rename(target)
@@ -293,7 +297,7 @@ def run_dft_apply(
             _cleanup_staging(cleanup, errors, warnings)
             if initial_sha256:
                 try:
-                    _check_source(source, initial_sha256)
+                    _check_source(source_root, initial_sha256)
                 except (OSError, ValueError) as error:
                     warnings.append(f"Final source verification failed: {error}")
                     if not errors:

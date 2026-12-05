@@ -17,7 +17,7 @@ from boardbringup.dft.workflow import validate_dft_output_path
 from boardbringup.diagnosis.engine import BringupState, diagnose_board
 from boardbringup.diagnosis.spec import load_bringup_spec, load_observations
 from boardbringup.eda.lceda_cli import (
-    DoctorReport, LcedaCliBackend, LcedaCliError, stage_readonly_copy,
+    DoctorReport, LcedaCliBackend, LcedaCliError, _resolve_staging_source, stage_readonly_copy,
 )
 from boardbringup.eda.ports import EditorSession
 from boardbringup.ir.models import BoardSelector, CircuitIR, RawBoard
@@ -119,16 +119,6 @@ def _inspect(path: Path, selector: BoardSelector, mode: str) -> CircuitIR:
         return normalize_raw_board(RawBoard.model_validate(payload))
 
 
-def _load_ir_or_inspect(
-    target: Path, selector: BoardSelector, mode: str,
-) -> tuple[CircuitIR, Path | None]:
-    target = target.expanduser()
-    source = target.resolve(strict=True)
-    if target.suffix.lower() == ".json" and source.is_file():
-        return CircuitIR.model_validate_json(source.read_text(encoding="utf-8-sig")), source
-    return _inspect(source, selector, mode), source
-
-
 def _doctor() -> DoctorReport:
     try:
         return LcedaCliBackend().doctor()
@@ -223,7 +213,7 @@ def _run_dft(options: argparse.Namespace) -> int:
         source = source.resolve(strict=True)
         output = options.out.expanduser() if options.out is not None else None
         if output is not None:
-            _validate_output_path(source, output)
+            _validate_output_path(_resolve_staging_source(source), output)
         plan = plan_dft(_inspect(source, selector, options.mode), net_names=options.net,
                         allowed_levels=options.allow_levels, side=options.side, prefer_reuse=options.prefer_reuse)
         if output is not None:
@@ -231,15 +221,16 @@ def _run_dft(options: argparse.Namespace) -> int:
         print(plan.model_dump_json(indent=2) if options.json else _dft_plan_summary(plan))
         return 2 if not plan.decisions and plan.refusals else 0
 
-    target = validate_dft_output_path(source, options.out_project)
+    source_root = _resolve_staging_source(source.resolve(strict=True))
+    target = validate_dft_output_path(source_root, options.out_project)
     report = options.report.expanduser() if options.report is not None else None
     if report is not None:
-        _validate_report_path(source, target, report)
+        _validate_report_path(source_root, target, report)
     result = run_dft_apply(source, out_project=options.out_project, selector=selector,
                            net_names=options.net, allowed_levels=options.allow_levels,
                            side=options.side, prefer_reuse=options.prefer_reuse)
     if report is not None:
-        _validate_report_path(source, target, report)
+        _validate_report_path(source_root, target, report)
         report.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
     if options.json:
         print(result.model_dump_json(indent=2))
@@ -292,7 +283,8 @@ def _diagnosis_summary(state: BringupState) -> str:
 
 def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
     selector = BoardSelector(board_name=options.board, pcb_uuid=options.pcb_uuid)
-    ir, source = _load_ir_or_inspect(options.project_or_ir, selector, options.mode)
+    input_path = options.project_or_ir.expanduser()
+    source = input_path.resolve(strict=True)
     spec_path = options.spec.expanduser() if options.spec is not None else None
     observations_path = options.observations.expanduser() if options.observations is not None else None
     plan_path = options.dft_plan.expanduser() if export and options.dft_plan is not None else None
@@ -300,9 +292,14 @@ def _run_bringup(options: argparse.Namespace, *, export: bool = False) -> int:
     if output is not None:
         if output.is_dir():
             raise ValueError("--out must be a file path")
-        for protected in (source, spec_path, observations_path, plan_path):
+        for protected in (_resolve_staging_source(source), spec_path, observations_path, plan_path):
             if protected is not None:
                 _validate_output_path(protected, output)
+
+    if input_path.suffix.lower() == ".json" and source.is_file():
+        ir = CircuitIR.model_validate_json(source.read_text(encoding="utf-8-sig"))
+    else:
+        ir = _inspect(source, selector, options.mode)
 
     try:
         spec = load_bringup_spec(spec_path) if spec_path is not None else None
@@ -386,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             return _run_bringup(options, export=True)
         path = options.project_path.expanduser().resolve(strict=True)
         if options.out is not None:
-            _validate_output_path(path, options.out)
+            _validate_output_path(_resolve_staging_source(path), options.out)
         selector = BoardSelector(board_name=options.board, pcb_uuid=options.pcb_uuid)
         ir = _inspect(path, selector, options.mode)
         if options.out is not None:

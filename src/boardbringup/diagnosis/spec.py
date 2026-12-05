@@ -76,7 +76,15 @@ def load_observations(
     path: Path, *, expected_snapshot_id: str | None = None,
 ) -> tuple[Observation, ...]:
     data = _load_yaml(path)
+    effective_snapshot_id = expected_snapshot_id
     if isinstance(data, dict):
+        top_snapshot: object = data.get("snapshot_id")
+        if top_snapshot is not None or "snapshot_id" in data:
+            if not isinstance(top_snapshot, str) or not top_snapshot:
+                raise ValueError("Observations file snapshot_id must be a non-empty string")
+            if expected_snapshot_id is not None and top_snapshot != expected_snapshot_id:
+                raise ValueError("Observations file snapshot_id does not match target snapshot")
+            effective_snapshot_id = top_snapshot
         data = data.get("observations")
     if not isinstance(data, list):
         raise ValueError("Expected a list of observations or an observations mapping")
@@ -86,10 +94,10 @@ def load_observations(
         if not isinstance(item, dict):
             raise ValueError(f"Observation {index} must be a mapping")
         record: dict[str, object] = dict(item)
-        if "snapshot_id" not in record and expected_snapshot_id is not None:
-            record["snapshot_id"] = expected_snapshot_id
-        if expected_snapshot_id is not None and record.get("snapshot_id") != expected_snapshot_id:
-            raise ValueError(f"Observation {index} belongs to another snapshot")
+        if effective_snapshot_id is not None:
+            row_snapshot = record.setdefault("snapshot_id", effective_snapshot_id)
+            if row_snapshot != effective_snapshot_id:
+                raise ValueError(f"Observation {index} belongs to another snapshot")
         has_id = "observation_id" in record
         if not has_id:
             record["observation_id"] = f"observation-{index}"

@@ -57,10 +57,7 @@ def read_project(project: Path, selector: BoardSelector) -> RawBoard:
         )
     suffix = path.suffix.lower()
     if suffix == ".eprj3":
-        _reject_link_or_reparse(path.parent)
-        if (path.parent / "pcb").is_dir() or (path.parent / "sch").is_dir():
-            return Eprj3Reader().read(path.parent, selector)
-        raise ValueError("A .eprj3 project must be a directory, not a regular file")
+        return Eprj3Reader().read(path, selector)
     if suffix == ".eprj2" or _has_sqlite_header(path):
         return Eprj2Reader().read(path, selector)
     raise ValueError(

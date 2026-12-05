@@ -36,6 +36,12 @@ _PCB_SUFFIXES = frozenset({".epcb", ".epcb2"})
 _SCHEMATIC_SUFFIXES = frozenset({".esch", ".esch2"})
 _CONTAINER_KEYS = ("records", "elements", "objects", "items", "primitives", "data")
 _RECORD_TYPE_KEYS = ("type", "kind", "primitive", "recordType", "record_type", "typeName", "type_name")
+_INNER_COPPER_LAYERS = {layer_id: f"Layer_{layer_id}" for layer_id in range(15, 45)}
+_NATIVE_LAYER_NAMES = {
+    1: "TopLayer", 2: "BottomLayer", 3: "TopSilkscreen", 4: "BottomSilkscreen",
+    11: "BoardOutline", 12: "MultiLayer", 14: "Mechanical14", **_INNER_COPPER_LAYERS,
+}
+_COPPER_LAYER_NAMES = {"TopLayer", "BottomLayer", *_INNER_COPPER_LAYERS.values()}
 
 
 def _is_link_or_reparse(path: Path) -> bool:
@@ -220,8 +226,24 @@ def _remember(seen: dict[str, set[str]], group: str, identity: str) -> bool:
     return True
 
 
-def _parse_net(_record_id: str, record: dict[str, object], seen: dict[str, set[str]]) -> tuple[object | None, str | None]:
+def _native_net_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        identifier: object = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(identifier, list) and len(identifier) == 2 and identifier[0] == "NET":
+        return _as_text(identifier[1])
+    return None
+
+
+def _parse_net(
+    record: dict[str, object], seen: dict[str, set[str]], *, native: bool,
+) -> tuple[object | None, str | None]:
     name = _as_text(_first(record, "name", "net", "netName", "net_name"))
+    if name is None and native and "name" not in record:
+        name = _native_net_name(record.get("id"))
     if name is None:
         return None, "missing_net_name"
     pad_ids = _string_tuple(_first(record, "pad_ids", "padIds", "pads"))
@@ -239,8 +261,8 @@ def _parse_net(_record_id: str, record: dict[str, object], seen: dict[str, set[s
 
 def _parse_pad(record_id: str, record: dict[str, object], seen: dict[str, set[str]]) -> tuple[object | None, str | None]:
     layer = _as_text(_first(record, "layer", "layerName", "layer_name"))
-    x = _as_float(_first(record, "x", "X"))
-    y = _as_float(_first(record, "y", "Y"))
+    x = _as_float(_first(record, "x", "X", "centerX"))
+    y = _as_float(_first(record, "y", "Y", "centerY"))
     if layer is None or x is None or y is None:
         return None, "invalid_pad_geometry"
 
@@ -250,7 +272,7 @@ def _parse_pad(record_id: str, record: dict[str, object], seen: dict[str, set[st
     height = 0.0 if raw_height is None else _as_nonnegative(raw_height)
     raw_hole = _first(record, "hole_diameter", "holeDiameter", "hole")
     hole = 0.0 if raw_hole is None else _as_nonnegative(raw_hole)
-    raw_rotation = _first(record, "rotation", "angle")
+    raw_rotation = _first(record, "rotation", "angle", "padAngle")
     rotation = 0.0 if raw_rotation is None else _as_float(raw_rotation)
     if width is None or height is None or hole is None or rotation is None:
         return None, "invalid_pad_geometry"
@@ -372,10 +394,8 @@ def _parse_component(record_id: str, record: dict[str, object], seen: dict[str, 
 def _native_layer_name(value: object, *, allow_multilayer: bool = False) -> str | None:
     """Recognize only layers whose copper interpretation is established."""
 
-    if type(value) is int:
-        value = {1: "TopLayer", 2: "BottomLayer", 12: "MultiLayer"}.get(value)
-    name = _as_text(value)
-    if name in ("TopLayer", "BottomLayer") or (allow_multilayer and name == "MultiLayer"):
+    name = _NATIVE_LAYER_NAMES.get(value) if type(value) is int else _as_text(value)
+    if name is not None and (name in _COPPER_LAYER_NAMES or (allow_multilayer and name == "MultiLayer")):
         return name
     return None
 
@@ -397,21 +417,37 @@ def _native_geometry(record: dict[str, object], kind: str) -> dict[str, object] 
         return {**record, "layers": layers}
 
     layer = _native_layer_name(
-        _first(record, "layer", "layerName", "layer_name"), allow_multilayer=kind == "PAD",
+        _first(record, "layer", "layerName", "layer_name", "layerId"), allow_multilayer=kind == "PAD",
     )
     if layer is None:
         return None
     if kind == "PAD":
-        # A native pad may use a shape-specific geometry encoding. Missing
-        # dimensions must remain opaque instead of becoming zero-sized pads.
-        width = _as_float(_first(record, "width", "w"))
-        height = _as_float(_first(record, "height", "h"))
+        # Both the native nested pad and older flat records require positive dimensions.
+        default_pad = _mapping(record.get("defaultPad"))
+        if "defaultPad" in record and default_pad is None:
+            return None
+        if default_pad is None:
+            width = _as_float(_first(record, "width", "w"))
+            height = _as_float(_first(record, "height", "h"))
+        else:
+            width = _as_float(default_pad.get("width"))
+            height = _as_float(default_pad.get("height"))
         if width is None or width <= 0 or height is None or height <= 0:
             return None
-        if layer == "MultiLayer":
-            hole = _as_float(_first(record, "hole_diameter", "holeDiameter", "hole"))
-            if hole is None or hole <= 0:
-                return None
+
+        raw_hole = _first(record, "hole_diameter", "holeDiameter", "hole")
+        hole_geometry = _mapping(raw_hole)
+        if hole_geometry is not None:
+            hole = _as_nonnegative(hole_geometry.get("width"))
+        else:
+            hole = 0.0 if raw_hole is None else _as_nonnegative(raw_hole)
+        if hole is None or (layer == "MultiLayer" and hole <= 0):
+            return None
+
+        record = {**record, "width": width, "height": height, "hole_diameter": hole}
+        if default_pad is not None:
+            # The shape in defaultPad is distinct from the outer NORMAL/TEST role.
+            record["shape"] = _first(record, "shape", "padShape", "pad_shape") or default_pad.get("padType")
     elif kind == "TRACK":
         width = _as_float(_first(record, "width", "w"))
         if width is None or width <= 0:
@@ -438,7 +474,7 @@ def _parse_primitive(
             return None, "unsupported_native_geometry"
         record = geometry
     if kind == "NET":
-        return _parse_net(record_id, record, seen)
+        return _parse_net(record, seen, native=native)
     if kind == "PAD":
         return _parse_pad(record_id, record, seen)
     if kind == "TRACK":
@@ -599,7 +635,9 @@ def _select_candidate(
     uuid_filter = selector.pcb_uuid
     name_filter = selector.board_name
     if uuid_filter is None and name_filter is None:
-        return candidates[0] if candidates else None
+        # Prefer PCBs described by the selected manifest over other files in the tree.
+        return next((item for item in candidates if item.source == "project.json"),
+                    candidates[0] if candidates else None)
     for candidate in candidates:
         if uuid_filter is not None and candidate.uuid != uuid_filter:
             continue
@@ -623,25 +661,25 @@ def _manifest_unit(manifest: dict[str, object] | None) -> str | None:
     return None
 
 
-def _read_manifest(root: Path) -> dict[str, object] | None:
-    path = root / "project.json"
-    try:
-        linked = _is_link_or_reparse(path)
-    except FileNotFoundError:
-        manifests = [
-            entry for entry in root.iterdir()
-            if entry.suffix.lower() == ".eprj3"
-            and (_is_link_or_reparse(entry) or entry.is_file())
-        ]
-        preferred = root / f"{root.name}.eprj3"
-        if preferred in manifests:
-            path = preferred
-        elif len(manifests) == 1:
-            path = manifests[0]
-        else:
-            return None
-        linked = _is_link_or_reparse(path)
-    if linked:
+def _read_manifest(root: Path, path: Path | None = None) -> dict[str, object] | None:
+    if path is None:
+        path = root / "project.json"
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            manifests = [
+                entry for entry in root.iterdir()
+                if entry.suffix.lower() == ".eprj3"
+                and (_is_link_or_reparse(entry) or entry.is_file())
+            ]
+            preferred = root / f"{root.name}.eprj3"
+            if preferred in manifests:
+                path = preferred
+            elif len(manifests) == 1:
+                path = manifests[0]
+            else:
+                return None
+    if _is_link_or_reparse(path):
         raise ValueError(f"Refusing to follow a symlinked {path.name}")
     if not path.is_file():
         raise ValueError(f".eprj3 {path.name} is not a regular file")
@@ -800,11 +838,19 @@ def _opaque_record(rel_path: str, record: _SourceRecord, reason: str) -> dict[st
 
 
 class Eprj3Reader:
-    """Offline reader for ``.eprj3`` project directories."""
+    """Offline reader for ``.eprj3`` project directories and manifest files."""
 
     def read(self, project: Path, selector: BoardSelector) -> RawBoard:
-        root = _validate_project_directory(Path(project))
-        manifest = _read_manifest(root)
+        path = Path(project)
+        manifest_path: Path | None = None
+        if path.suffix.lower() == ".eprj3" and path.is_file():
+            root = _validate_project_directory(path.parent)
+            if not ((root / "pcb").is_dir() or (root / "sch").is_dir()):
+                raise ValueError("A .eprj3 manifest requires a project directory with pcb or sch files")
+            manifest_path = root / path.name
+        else:
+            root = _validate_project_directory(path)
+        manifest = _read_manifest(root, manifest_path)
         pcb_paths, schematic_paths = _discover_files(root)
         candidates = _build_candidates(manifest, pcb_paths)
         selected = _select_candidate(candidates, selector)

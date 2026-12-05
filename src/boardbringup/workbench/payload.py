@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from boardbringup.diagnosis.engine import BringupState
 from boardbringup.diagnosis.ports import ConstraintRule, MeasurementOption
+from boardbringup.dft.geometry import extract_board_outline
 from boardbringup.dft.planner import DftPlanReport
 from boardbringup.ir.models import CircuitIR
 
@@ -118,6 +119,24 @@ def safe_json_for_html(data: JsonValue) -> str:
 def ir_payload(ir: CircuitIR) -> dict[str, JsonValue]:
     """Project the canonical circuit snapshot onto the workbench contract."""
 
+    regions = [_pick(_dump(region), _REGION_KEYS) for region in ir.regions]
+    if not any(
+        region.get("layer") == "BoardOutline" or "outline" in str(region.get("kind", "")).lower()
+        for region in regions
+    ):
+        for idx, loop in enumerate(extract_board_outline(ir)):
+            if len(loop) < 3:
+                continue
+            xs = [x for x, _ in loop]
+            ys = [y for _, y in loop]
+            regions.append({
+                "id": f"extracted-outline-{idx}",
+                "kind": "board_outline",
+                "layer": "BoardOutline",
+                "points": _as_json([[float(x), float(y)] for x, y in loop]),
+                "bounding_box": _as_json([min(xs), min(ys), max(xs), max(ys)]),
+            })
+
     return {
         "schema_version": ir.schema_version,
         "snapshot_id": ir.snapshot_id,
@@ -130,7 +149,7 @@ def ir_payload(ir: CircuitIR) -> dict[str, JsonValue]:
         "nets": [_pick(_dump(net), _NET_KEYS) for net in ir.nets],
         "pads": [_pick(_dump(pad), _PAD_KEYS) for pad in ir.pads],
         "tracks": [_pick(_dump(track), _TRACK_KEYS) for track in ir.tracks],
-        "regions": [_pick(_dump(region), _REGION_KEYS) for region in ir.regions],
+        "regions": [*regions],
         "testpoints": [_pick(_dump(point), _TESTPOINT_KEYS) for point in ir.testpoints],
     }
 

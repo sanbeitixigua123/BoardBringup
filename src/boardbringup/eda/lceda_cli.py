@@ -282,19 +282,25 @@ def _resolve_staging_source(original: Path) -> Path:
     return original
 
 
-def _resolve_open_target(staged_path: Path) -> Path:
+def _resolve_open_target(staged_path: Path, *, manifest_name: str | None = None) -> Path:
     """Use the native manifest when opening a staged folder-based project."""
 
+    manifests: list[Path] = []
     if staged_path.is_dir():
         manifests = [
             path for path in staged_path.iterdir()
             if path.suffix.lower() == ".eprj3" and not _is_link(path) and path.is_file()
         ]
-        preferred = staged_path / f"{staged_path.name}.eprj3"
-        if preferred in manifests:
-            return preferred
-        if len(manifests) == 1:
-            return manifests[0]
+    if manifest_name is not None:
+        for manifest in manifests:
+            if manifest.name == manifest_name:
+                return manifest
+        raise LcedaCliError(f"Requested manifest is missing or unsafe in the staged copy: {manifest_name}")
+    preferred = staged_path / f"{staged_path.name}.eprj3"
+    if preferred in manifests:
+        return preferred
+    if len(manifests) == 1:
+        return manifests[0]
     return staged_path
 
 
@@ -334,7 +340,9 @@ def stage_readonly_copy(
     original = Path(source).expanduser()
     if _is_link(original):
         raise ValueError("Project symlinks/junctions are not supported")
-    original = _resolve_staging_source(original).resolve(strict=True)
+    source_root = _resolve_staging_source(original)
+    manifest_name = original.resolve(strict=True).name if source_root != original else None
+    original = source_root.resolve(strict=True)
     fingerprint = source_sha256(original)
     if base_dir is not None:
         base_dir = Path(base_dir).resolve(strict=True)
@@ -360,7 +368,8 @@ def stage_readonly_copy(
         if source_sha256(staged_path) != fingerprint or source_sha256(original) != fingerprint:
             raise LcedaCliError("Source changed or staged copy fingerprint does not match")
         staged = StagedProject(source_path=original, staged_path=staged_path,
-                               source_sha256=fingerprint, selector=selector or BoardSelector())
+                               source_sha256=fingerprint, selector=selector or BoardSelector(),
+                               manifest_name=manifest_name)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
@@ -375,7 +384,9 @@ def stage_writable_copy(
     original = Path(source).expanduser()
     if _is_link(original):
         raise ValueError("Project symlinks/junctions are not supported")
-    original = _resolve_staging_source(original).resolve(strict=True)
+    source_root = _resolve_staging_source(original)
+    manifest_name = original.resolve(strict=True).name if source_root != original else None
+    original = source_root.resolve(strict=True)
     fingerprint = source_sha256(original)
     staging_base = Path(base_dir if base_dir is not None else tempfile.gettempdir()).resolve(strict=True)
     if not staging_base.is_dir():
@@ -427,7 +438,8 @@ def stage_writable_copy(
         if source_sha256(staged_path) != fingerprint or source_sha256(original) != fingerprint:
             raise LcedaCliError("Source changed or staged copy fingerprint does not match")
         staged = StagedProject(source_path=original, staged_path=staged_path,
-                               source_sha256=fingerprint, selector=selector or BoardSelector())
+                               source_sha256=fingerprint, selector=selector or BoardSelector(),
+                               manifest_name=manifest_name)
     except BaseException as error:
         try:
             cleanup_warnings = cleanup()
@@ -503,7 +515,7 @@ class LcedaCliBackend:
             raise LcedaCliError("Staged copy must be outside the source project")
         if source_sha256(project.source_path) != project.source_sha256:
             raise LcedaCliError("Source project SHA256 no longer matches staging evidence")
-        open_target = _resolve_open_target(project.staged_path)
+        open_target = _resolve_open_target(project.staged_path, manifest_name=project.manifest_name)
         response = self._command(["open", "--path", str(open_target), "--headless"])
         value = _object(response.get("value"), "open value")
         session_id = value.get("sessionId")

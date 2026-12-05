@@ -303,18 +303,30 @@ def diagnose_board(
     completed_stages: Sequence[str] = (), registry: RuleProviderRegistry | None = None,
     llm_client: LLMClient | None = None,
 ) -> BringupState:
+    known_components = {component.id for component in ir.components}
+    known_nets = {net.name for net in ir.nets}
+    known_evidence = set(ir.evidence_ids)
     for observation in observations:
         if observation.snapshot_id != ir.snapshot_id:
             raise ValueError(f"Observation {observation.observation_id} belongs to another snapshot")
+        if not known_components.issuperset(observation.component_ids):
+            raise ValueError(f"Observation {observation.observation_id} references unknown component IDs")
+        if not known_nets.issuperset(observation.net_names):
+            raise ValueError(f"Observation {observation.observation_id} references unknown net names")
+        if not known_evidence.issuperset(observation.evidence_ids):
+            raise ValueError(f"Observation {observation.observation_id} references unknown evidence IDs")
     bound_observations = tuple(
         obs.model_copy(update={"evidence_ids": _grounded(ir, obs.evidence_ids)}) for obs in observations
     )
     plan = build_soldering_plan(ir, spec=spec, completed_stages=completed_stages)
     unknown_stages = set(completed_stages) - set(plan.completed_stages)
     warnings = [f"Unknown completed stage: {item}" for item in sorted(unknown_stages)]
+    latest_completed_order = max((step.order for step in plan.steps if step.completed), default=None)
+    incomplete_prereqs = tuple(
+        step.stage_id for step in plan.steps
+        if latest_completed_order is not None and not step.completed and step.order < latest_completed_order
+    )
     rules = (registry if registry is not None else default_rule_provider_registry(spec)).rules(ir)
-    known_components = {component.id for component in ir.components}
-    known_nets = {net.name for net in ir.nets}
     for rule in rules:
         if not known_components.issuperset(rule.component_ids) or not known_nets.issuperset(rule.net_names):
             raise ValueError(f"Rule {rule.rule_id} targets objects outside the snapshot")
@@ -326,8 +338,11 @@ def diagnose_board(
                     for item in sorted(item for item in invalid_ids if item is not None))
     safety_checks = tuple(rule for rule in active if rule.kind in _POWEROFF)
     pending = sum(results[rule.rule_id].passed is not True for rule in safety_checks)
-    safe = bool(safety_checks) and pending == 0 and not unknown_stages
-    if unknown_stages:
+    safe = bool(safety_checks) and pending == 0 and not unknown_stages and not incomplete_prereqs
+    if incomplete_prereqs:
+        warnings.append(f"Incomplete prerequisite soldering stages: {', '.join(incomplete_prereqs)}")
+        gate_reason = "Complete prerequisite soldering stages and pass their power-off checks before energizing."
+    elif unknown_stages:
         gate_reason = "Unknown completed stage IDs must be resolved before energizing."
     elif not safety_checks:
         gate_reason = "No active resistance or continuity check can establish power readiness."

@@ -32,6 +32,7 @@ class StagedProject(FrozenModel):
     staged_path: Path
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     selector: BoardSelector = Field(default_factory=BoardSelector)
+    manifest_name: str | None = None
 
     @model_validator(mode="after")
     def require_independent_copy(self) -> StagedProject:
