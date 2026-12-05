@@ -1,5 +1,6 @@
 # 严禁提交外部私有或未授权测试工程
 testpcb/
+空白/
 *.eprj2
 !examples/**/*.eprj2
 

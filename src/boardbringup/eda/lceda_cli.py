@@ -270,6 +270,34 @@ def _is_link(path: Path) -> bool:
     return False
 
 
+def _resolve_staging_source(original: Path) -> Path:
+    """Treat a folder-based project's manifest and companion files as one source."""
+
+    if original.is_file() and original.suffix.lower() == ".eprj3":
+        parent = original.parent
+        if parent.is_dir() and ((parent / "pcb").is_dir() or (parent / "sch").is_dir()):
+            if _is_link(parent):
+                raise ValueError("Project symlinks/junctions are not supported")
+            return parent
+    return original
+
+
+def _resolve_open_target(staged_path: Path) -> Path:
+    """Use the native manifest when opening a staged folder-based project."""
+
+    if staged_path.is_dir():
+        manifests = [
+            path for path in staged_path.iterdir()
+            if path.suffix.lower() == ".eprj3" and not _is_link(path) and path.is_file()
+        ]
+        preferred = staged_path / f"{staged_path.name}.eprj3"
+        if preferred in manifests:
+            return preferred
+        if len(manifests) == 1:
+            return manifests[0]
+    return staged_path
+
+
 def source_sha256(source: Path) -> str:
     """Fingerprint file bytes or a deterministic tree, rejecting external links."""
 
@@ -306,7 +334,7 @@ def stage_readonly_copy(
     original = Path(source).expanduser()
     if _is_link(original):
         raise ValueError("Project symlinks/junctions are not supported")
-    original = original.resolve(strict=True)
+    original = _resolve_staging_source(original).resolve(strict=True)
     fingerprint = source_sha256(original)
     if base_dir is not None:
         base_dir = Path(base_dir).resolve(strict=True)
@@ -347,7 +375,7 @@ def stage_writable_copy(
     original = Path(source).expanduser()
     if _is_link(original):
         raise ValueError("Project symlinks/junctions are not supported")
-    original = original.resolve(strict=True)
+    original = _resolve_staging_source(original).resolve(strict=True)
     fingerprint = source_sha256(original)
     staging_base = Path(base_dir if base_dir is not None else tempfile.gettempdir()).resolve(strict=True)
     if not staging_base.is_dir():
@@ -475,7 +503,8 @@ class LcedaCliBackend:
             raise LcedaCliError("Staged copy must be outside the source project")
         if source_sha256(project.source_path) != project.source_sha256:
             raise LcedaCliError("Source project SHA256 no longer matches staging evidence")
-        response = self._command(["open", "--path", str(project.staged_path), "--headless"])
+        open_target = _resolve_open_target(project.staged_path)
+        response = self._command(["open", "--path", str(open_target), "--headless"])
         value = _object(response.get("value"), "open value")
         session_id = value.get("sessionId")
         if not isinstance(session_id, str) or not session_id:

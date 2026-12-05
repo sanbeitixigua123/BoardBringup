@@ -305,14 +305,14 @@ return (async () => {
 
     let project;
     let pcbs;
-    for (let attempt = 0; attempt < 24; attempt += 1) {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
         project = await eda.dmt_Project.getCurrentProjectInfo();
         pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
         if (project && Array.isArray(pcbs) && pcbs.length > 0) break;
         await sleep(250);
     }
     if (!project || !Array.isArray(pcbs) || pcbs.length === 0) {
-        throw new Error("Project/PCB information was not ready after 24 polls");
+        throw new Error("Project/PCB information was not ready after 80 polls");
     }
     pcbs.sort((a, b) => compare(String(a.name), String(b.name)) ||
         compare(String(a.uuid), String(b.uuid)));
@@ -329,7 +329,7 @@ return (async () => {
     if (currentUuid(current) !== selected.uuid) {
         const tabId = await eda.dmt_EditorControl.openDocument(selected.uuid);
         await eda.dmt_EditorControl.activateDocument(tabId);
-        for (let attempt = 0; attempt < 24; attempt += 1) {
+        for (let attempt = 0; attempt < 80; attempt += 1) {
             current = await eda.dmt_SelectControl.getCurrentDocumentInfo();
             if (currentUuid(current) === selected.uuid) break;
             await sleep(250);

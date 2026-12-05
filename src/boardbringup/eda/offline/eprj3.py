@@ -11,7 +11,7 @@ import json
 import math
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TypeAlias
 
@@ -28,12 +28,12 @@ _BASE_WARNING = (
     "record (completeness=partial)"
 )
 _UNIT_WARNING = (
-    "The .epcb records do not declare a coordinate unit; unitless geometry was interpreted "
+    "The PCB records do not declare a coordinate unit; unitless geometry was interpreted "
     "in mil"
 )
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-_PCB_SUFFIXES = frozenset({".epcb"})
-_SCHEMATIC_SUFFIXES = frozenset({".esch"})
+_PCB_SUFFIXES = frozenset({".epcb", ".epcb2"})
+_SCHEMATIC_SUFFIXES = frozenset({".esch", ".esch2"})
 _CONTAINER_KEYS = ("records", "elements", "objects", "items", "primitives", "data")
 _RECORD_TYPE_KEYS = ("type", "kind", "primitive", "recordType", "record_type", "typeName", "type_name")
 
@@ -119,7 +119,10 @@ def _as_label(value: object) -> str | None:
 def _as_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -366,8 +369,61 @@ def _parse_component(record_id: str, record: dict[str, object], seen: dict[str, 
     ), None
 
 
+def _native_layer_name(value: object, *, allow_multilayer: bool = False) -> str | None:
+    """Recognize only layers whose copper interpretation is established."""
+
+    if type(value) is int:
+        value = {1: "TopLayer", 2: "BottomLayer", 12: "MultiLayer"}.get(value)
+    name = _as_text(value)
+    if name in ("TopLayer", "BottomLayer") or (allow_multilayer and name == "MultiLayer"):
+        return name
+    return None
+
+
+def _native_geometry(record: dict[str, object], kind: str) -> dict[str, object] | None:
+    """Accept native geometry only when it fits the existing raw model explicitly."""
+
+    if kind == "VIA":
+        raw_layers = _first(record, "layers", "layer")
+        values = raw_layers if isinstance(raw_layers, list) else [raw_layers]
+        layers: list[str] = []
+        for value in values:
+            layer = _native_layer_name(value, allow_multilayer=True)
+            if layer is None:
+                return None
+            layers.append(layer)
+        if not layers:
+            return None
+        return {**record, "layers": layers}
+
+    layer = _native_layer_name(
+        _first(record, "layer", "layerName", "layer_name"), allow_multilayer=kind == "PAD",
+    )
+    if layer is None:
+        return None
+    if kind == "PAD":
+        # A native pad may use a shape-specific geometry encoding. Missing
+        # dimensions must remain opaque instead of becoming zero-sized pads.
+        width = _as_float(_first(record, "width", "w"))
+        height = _as_float(_first(record, "height", "h"))
+        if width is None or width <= 0 or height is None or height <= 0:
+            return None
+        if layer == "MultiLayer":
+            hole = _as_float(_first(record, "hole_diameter", "holeDiameter", "hole"))
+            if hole is None or hole <= 0:
+                return None
+    elif kind == "TRACK":
+        width = _as_float(_first(record, "width", "w"))
+        if width is None or width <= 0:
+            return None
+    elif kind == "COMPONENT":
+        if _as_float(_first(record, "x", "X")) is None or _as_float(_first(record, "y", "Y")) is None:
+            return None
+    return {**record, "layer": layer}
+
+
 def _parse_primitive(
-    record_id: str, value: object, unit: str, seen: dict[str, set[str]],
+    record_id: str, value: object, unit: str, seen: dict[str, set[str]], *, native: bool = False,
 ) -> tuple[object | None, str | None]:
     record = _mapping(value)
     if record is None:
@@ -376,6 +432,11 @@ def _parse_primitive(
     if declared_unit is not None and declared_unit != unit:
         return None, "unit_mismatch"
     kind = _record_kind(record)
+    if native and kind is not None and kind in ("PAD", "TRACK", "VIA", "COMPONENT"):
+        geometry = _native_geometry(record, kind)
+        if geometry is None:
+            return None, "unsupported_native_geometry"
+        record = geometry
     if kind == "NET":
         return _parse_net(record_id, record, seen)
     if kind == "PAD":
@@ -394,6 +455,7 @@ class _SourceRecord:
     line: int
     raw: str
     value: object
+    native: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,7 +506,7 @@ def _candidate_from_manifest(key: str | None, value: object) -> _PcbCandidate | 
         if not text:
             return None
         lowered = text.lower()
-        if lowered.endswith(".epcb"):
+        if lowered.endswith((".epcb", ".epcb2")):
             rel_path = _relative_posix(text)
             if rel_path is None:
                 return None
@@ -454,7 +516,7 @@ def _candidate_from_manifest(key: str | None, value: object) -> _PcbCandidate | 
                 rel_path=rel_path,
                 source="project.json",
             )
-        if lowered.endswith(".esch"):
+        if lowered.endswith((".esch", ".esch2")):
             return None
         return _PcbCandidate(name=text, uuid=key, rel_path=None, source="project.json")
     item = _mapping(value)
@@ -476,8 +538,11 @@ def _build_candidates(
     candidates: list[_PcbCandidate] = []
     used_paths: set[str] = set()
     if manifest is not None:
-        for collection_key in ("pcbs", "boards"):
-            collection = manifest.get(collection_key)
+        collections = [manifest.get("pcbs"), manifest.get("boards")]
+        profile = _mapping(manifest.get("profile"))
+        if profile is not None:
+            collections.append(profile.get("pcbs"))
+        for collection in collections:
             entries: list[tuple[str | None, object]] = []
             if isinstance(collection, dict):
                 for key, value in collection.items():
@@ -489,6 +554,15 @@ def _build_candidates(
                 candidate = _candidate_from_manifest(key, value)
                 if candidate is None:
                     continue
+                if candidate.rel_path is None:
+                    # Native manifests identify PCB documents by title and UUID,
+                    # while the file tree supplies the actual relative path.
+                    expected = {
+                        f"pcb/{candidate.name}{suffix}".casefold() for suffix in _PCB_SUFFIXES
+                    }
+                    matches = [path for path in pcb_paths if path.casefold() in expected]
+                    if len(matches) == 1:
+                        candidate = replace(candidate, rel_path=matches[0])
                 if candidate.rel_path is not None:
                     used_paths.add(candidate.rel_path.casefold())
                 candidates.append(candidate)
@@ -554,24 +628,36 @@ def _read_manifest(root: Path) -> dict[str, object] | None:
     try:
         linked = _is_link_or_reparse(path)
     except FileNotFoundError:
-        return None
+        manifests = [
+            entry for entry in root.iterdir()
+            if entry.suffix.lower() == ".eprj3"
+            and (_is_link_or_reparse(entry) or entry.is_file())
+        ]
+        preferred = root / f"{root.name}.eprj3"
+        if preferred in manifests:
+            path = preferred
+        elif len(manifests) == 1:
+            path = manifests[0]
+        else:
+            return None
+        linked = _is_link_or_reparse(path)
     if linked:
-        raise ValueError("Refusing to follow a symlinked project.json")
+        raise ValueError(f"Refusing to follow a symlinked {path.name}")
     if not path.is_file():
-        raise ValueError(".eprj3 project.json is not a regular file")
+        raise ValueError(f".eprj3 {path.name} is not a regular file")
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as error:
-        raise ValueError("project.json is not valid UTF-8") from error
+        raise ValueError(f"{path.name} is not valid UTF-8") from error
     try:
         parsed: object = json.loads(text)
     except json.JSONDecodeError as error:
         raise ValueError(
-            f"Malformed project.json: {error.msg} (line {error.lineno}, column {error.colno})"
+            f"Malformed {path.name}: {error.msg} (line {error.lineno}, column {error.colno})"
         ) from error
     document = _mapping(parsed)
     if document is None:
-        raise ValueError("project.json must contain a JSON object")
+        raise ValueError(f"{path.name} must contain a JSON object")
     return document
 
 
@@ -624,6 +710,28 @@ def _safe_member(root: Path, rel_path: str) -> Path | None:
     return current
 
 
+def _parse_native_record(line: str) -> dict[str, object] | None:
+    """Decode two JSON objects separated by ``||``, with an optional final pipe."""
+
+    text = line.strip().removesuffix("|")
+    try:
+        # Decode the complete header first so a pipe inside a quoted JSON
+        # string cannot be mistaken for the record separator.
+        header_value: object
+        header_value, end = json.JSONDecoder().raw_decode(text)
+        remainder = text[end:].lstrip()
+        if not remainder.startswith("||"):
+            return None
+        payload_value: object = json.loads(remainder[2:])
+    except json.JSONDecodeError:
+        return None
+    header = _mapping(header_value)
+    payload = _mapping(payload_value)
+    if header is None or payload is None:
+        return None
+    return {**header, **payload}
+
+
 def _load_records(text: str) -> tuple[list[_SourceRecord], bool]:
     try:
         document: object = json.loads(text)
@@ -635,7 +743,10 @@ def _load_records(text: str) -> tuple[list[_SourceRecord], bool]:
             try:
                 parsed: object = json.loads(line)
             except json.JSONDecodeError:
-                records.append(_SourceRecord(line=line_number, raw=line, value=None))
+                native = _parse_native_record(line)
+                records.append(_SourceRecord(
+                    line=line_number, raw=line, value=native, native=native is not None,
+                ))
             else:
                 records.append(_SourceRecord(line=line_number, raw=line, value=parsed))
         return records, False
@@ -700,9 +811,9 @@ class Eprj3Reader:
 
         warnings = [_BASE_WARNING]
         if manifest is None:
-            warnings.append("project.json is absent; PCB files were discovered from the file tree")
+            warnings.append("No unique project manifest was found; PCB files were discovered from the file tree")
         if not pcb_paths:
-            warnings.append("No .epcb PCB files were discovered in the .eprj3 project")
+            warnings.append("No .epcb or .epcb2 PCB files were discovered in the .eprj3 project")
 
         opaque_records: list[dict[str, JsonValue]] = [
             {
@@ -747,25 +858,25 @@ class Eprj3Reader:
         records: list[_SourceRecord] = []
         document_mode = False
         selected_path: Path | None = None
-        if selected.rel_path is not None and selected.rel_path.lower().endswith(".epcb"):
+        if selected.rel_path is not None and selected.rel_path.lower().endswith((".epcb", ".epcb2")):
             selected_path = _safe_member(root, selected.rel_path)
         if selected_path is None:
             warnings.append(
-                "The selected PCB entry has no readable .epcb file; primitive geometry is unavailable"
+                "The selected PCB entry has no readable PCB file; primitive geometry is unavailable"
             )
         else:
             try:
                 text = selected_path.read_text(encoding="utf-8-sig")
             except UnicodeDecodeError as error:
-                raise ValueError("The selected .epcb file is not valid UTF-8") from error
+                raise ValueError(f"The selected PCB file {selected.rel_path} is not valid UTF-8") from error
             records, document_mode = _load_records(text)
             if not text.strip():
                 warnings.append(
-                    "The selected .epcb file is empty; primitive geometry is unavailable"
+                    "The selected PCB file is empty; primitive geometry is unavailable"
                 )
             if document_mode:
                 warnings.append(
-                    "The selected .epcb file was read as a JSON document; preserved records use "
+                    "The selected PCB file was read as a JSON document; preserved records use "
                     "canonical JSON text and 1-based record ordinals instead of source line numbers"
                 )
 
@@ -808,7 +919,7 @@ class Eprj3Reader:
         record_file = selected.rel_path if selected.rel_path is not None else selected.name
         for record in records:
             mapped, reason = _parse_primitive(
-                f"{record_file}:{record.line}", record.value, unit, seen,
+                f"{record_file}:{record.line}", record.value, unit, seen, native=record.native,
             )
             if mapped is None:
                 opaque_records.append(_opaque_record(

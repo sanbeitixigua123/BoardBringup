@@ -1,7 +1,8 @@
 """Deterministic, read-only readers for JLCEDA Pro offline project formats.
 
 ``read_project`` is the extension contract consumed by ``boardbringup.cli``:
-it dispatches ``.eprj3`` directories to :class:`Eprj3Reader` and ``.eprj2`` /
+it dispatches ``.eprj3`` directories and their manifest files to
+:class:`Eprj3Reader` and ``.eprj2`` /
 SQLite project files to :class:`Eprj2Reader`.  Neither reader writes to the
 source project, invokes ``lceda-pro`` or invents board primitives, so the
 returned :class:`~boardbringup.ir.models.RawBoard` is always ``partial``.
@@ -55,10 +56,13 @@ def read_project(project: Path, selector: BoardSelector) -> RawBoard:
             "or a SQLite project database"
         )
     suffix = path.suffix.lower()
+    if suffix == ".eprj3":
+        _reject_link_or_reparse(path.parent)
+        if (path.parent / "pcb").is_dir() or (path.parent / "sch").is_dir():
+            return Eprj3Reader().read(path.parent, selector)
+        raise ValueError("A .eprj3 project must be a directory, not a regular file")
     if suffix == ".eprj2" or _has_sqlite_header(path):
         return Eprj2Reader().read(path, selector)
-    if suffix == ".eprj3":
-        raise ValueError("A .eprj3 project must be a directory, not a regular file")
     raise ValueError(
         "Unsupported offline project path; expected a .eprj3 directory, a .eprj2 file "
         "or a SQLite project database"
