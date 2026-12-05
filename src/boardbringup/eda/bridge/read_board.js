@@ -35,6 +35,24 @@ return (async () => {
         }
         throw new Error(`Invalid layer: ${String(value)}`);
     };
+    const layerId = value => {
+        const names = {TopLayer: 1, BottomLayer: 2, TopSilkscreen: 3,
+            BottomSilkscreen: 4, BoardOutline: 11, MultiLayer: 12, Mechanical14: 14};
+        if (typeof value === "string" && Object.hasOwn(names, value)) return names[value];
+        let result;
+        if (typeof value === "number") result = value;
+        else if (typeof value === "string") {
+            const numbered = /^(?:Layer_)?([0-9]+)$/.exec(value);
+            const inner = /^InnerLayer([0-9]+)$/.exec(value);
+            if (numbered) result = Number(numbered[1]);
+            else if (inner && Number(inner[1]) >= 1 && Number(inner[1]) <= 30) {
+                result = Number(inner[1]) + 14;
+            }
+        }
+        if (Number.isSafeInteger(result) && result > 0) return result;
+        throw new Error(`Unknown layer: ${String(value)}`);
+    };
+    const canonicalLayer = value => layerName(layerId(value));
     const isCopperLayer = value => {
         if (typeof value === "number") {
             return Number.isInteger(value) && (value === 1 || value === 2 || (value >= 15 && value <= 44));
@@ -105,8 +123,8 @@ return (async () => {
         return {id: String(item.id ?? item.primitiveId ?? `ratline:${index}:${net}:${start}:${end}`),
             net, start, end, object_ids: objectIds.map(String)};
     };
-    const ratlinePage = async cursor => {
-        const page = await eda.pcb_Document.getRatlines({cursor, limit: 100});
+    const ratlinePage = async (cursor, net) => {
+        const page = await eda.pcb_Document.getRatlines({net, cursor, limit: 100});
         if (!page || typeof page.hasMore !== "boolean") {
             throw new Error("Ratline API returned an incomplete page");
         }
@@ -118,6 +136,159 @@ return (async () => {
         }
         return {items, hasMore: page.hasMore,
             nextCursor: page.hasMore ? String(next) : null};
+    };
+
+    const objectRecord = (value, label, allowedKeys) => {
+        if (value === null || typeof value !== "object" || Array.isArray(value) ||
+                ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+            throw new Error(`${label}: expected a plain object`);
+        }
+        for (const key of Object.keys(value)) {
+            if (!allowedKeys.includes(key)) throw new Error(`${label}: unexpected field ${key}`);
+        }
+        return value;
+    };
+    const requiredText = (value, label) => {
+        if (typeof value !== "string" || value.trim() === "") {
+            throw new Error(`${label}: expected a nonempty string`);
+        }
+        return value;
+    };
+    const positive = (value, label) => {
+        const result = number(value, label);
+        if (result <= 0) throw new Error(`${label}: expected a positive dimension`);
+        return result;
+    };
+    const validatePrimitives = (value, label, receipt = false) => {
+        const rootKeys = receipt
+            ? ["plan_id", "snapshot_id", "created_ids", "testpoints", "tracks", "silkscreen", "evidence_ids"]
+            : ["plan_id", "snapshot_id", "nets", "testpoints", "tracks", "silkscreen", "evidence_ids"];
+        const root = objectRecord(value, label, rootKeys);
+        for (const key of ["testpoints", "tracks", "silkscreen"]) {
+            if (!Array.isArray(root[key])) throw new Error(`${label}.${key}: expected an array`);
+        }
+        for (const key of ["plan_id", "snapshot_id"]) {
+            if (root[key] !== undefined) requiredText(root[key], `${label}.${key}`);
+        }
+        for (const key of ["created_ids", "evidence_ids"]) {
+            if (root[key] !== undefined) {
+                if (!Array.isArray(root[key])) throw new Error(`${label}.${key}: expected an array`);
+                root[key].forEach(item => requiredText(item, `${label}.${key} item`));
+            }
+        }
+        const testpoints = root.testpoints.map((item, index) => {
+            const name = `${label}.testpoints[${index}]`;
+            const tp = objectRecord(item, name, ["id", "pad_id", "net", "layer", "x", "y", "pad_type"]);
+            requiredText(tp.id, `${name}.id`);
+            requiredText(tp.pad_id, `${name}.pad_id`);
+            requiredText(tp.net, `${name}.net`);
+            if (tp.pad_type !== "TEST") throw new Error(`${name}: pad_type must be TEST`);
+            return {...tp, layer: canonicalLayer(tp.layer),
+                x: number(tp.x, `${name}.x`), y: number(tp.y, `${name}.y`)};
+        });
+        const tracks = root.tracks.map((item, index) => {
+            const name = `${label}.tracks[${index}]`;
+            const trk = objectRecord(item, name, ["id", "net", "layer", "start", "end", "width"]);
+            requiredText(trk.id, `${name}.id`);
+            requiredText(trk.net, `${name}.net`);
+            if (!Array.isArray(trk.start) || !Array.isArray(trk.end)) {
+                throw new Error(`${name}: endpoints must be coordinate arrays`);
+            }
+            return {...trk, layer: canonicalLayer(trk.layer), start: point(trk.start, `${name}.start`),
+                end: point(trk.end, `${name}.end`), width: positive(trk.width, `${name}.width`)};
+        });
+        const silkscreen = root.silkscreen.map((item, index) => {
+            const name = `${label}.silkscreen[${index}]`;
+            const silk = objectRecord(item, name, ["id", "text", "layer", "x", "y", "height"]);
+            requiredText(silk.id, `${name}.id`);
+            requiredText(silk.text, `${name}.text`);
+            return {...silk, layer: canonicalLayer(silk.layer), x: number(silk.x, `${name}.x`),
+                y: number(silk.y, `${name}.y`), height: positive(silk.height, `${name}.height`)};
+        });
+        const nets = root.nets ?? [];
+        if (!Array.isArray(nets)) throw new Error(`${label}.nets: expected an array`);
+        for (const net of nets) {
+            objectRecord(net, `${label}.net`, ["snapshot_id", "name", "id"]);
+            requiredText(net.name, `${label}.net.name`);
+            requiredText(net.snapshot_id, `${label}.net.snapshot_id`);
+            if (root.snapshot_id !== undefined && net.snapshot_id !== root.snapshot_id) {
+                throw new Error(`${label}: network reference belongs to a different snapshot`);
+            }
+            if (net.id !== undefined && net.id !== null) requiredText(net.id, `${label}.net.id`);
+        }
+        if (testpoints.length + tracks.length + silkscreen.length === 0) {
+            throw new Error(`${label}: must contain at least one primitive`);
+        }
+        return {testpoints, tracks, silkscreen, nets};
+    };
+    const allNativePads = async () => {
+        const [standalone, components] = await Promise.all([
+            eda.pcb_PrimitivePad.getAll(), eda.pcb_PrimitiveComponent.getAll()
+        ]);
+        if (!Array.isArray(standalone) || !Array.isArray(components)) {
+            throw new Error("Native pads/components API returned no array");
+        }
+        const pins = await Promise.all(components.map(component => component.getAllPins()));
+        const pads = new Map(standalone.map(pad => [identity(pad), pad]));
+        for (const collection of pins) {
+            if (!Array.isArray(collection)) throw new Error("Component pins API returned no array");
+            for (const pad of collection) pads.set(identity(pad), pad);
+        }
+        return [...pads.values()];
+    };
+    const padRecord = pad => {
+        const id = identity(pad);
+        if (pad.getState_PadType() !== 1 || pad.getState_Hole() !== null) {
+            throw new Error(`${id}: expected a native SMD TEST pad with a null hole`);
+        }
+        const shape = pad.getState_Pad();
+        if (!Array.isArray(shape)) throw new Error(`${id}: pad shape unavailable`);
+        const record = {id, component_id: null, number: textOrNull(pad.getState_PadNumber()),
+            net: requiredText(pad.getState_Net(), `${id} net`), layer: canonicalLayer(pad.getState_Layer()),
+            x: number(pad.getState_X(), `${id} x`), y: number(pad.getState_Y(), `${id} y`),
+            width: size(shape[1], `${id} width`), height: size(shape[2], `${id} height`),
+            hole_diameter: 0, rotation: number(pad.getState_Rotation(), `${id} rotation`),
+            shape: requiredText(shape[0], `${id} shape`), pad_type: "TEST"};
+        return record;
+    };
+    const testpointRecord = pad => ({id: `tp:${pad.id}`, pad_id: pad.id, net: pad.net,
+        layer: pad.layer, x: pad.x, y: pad.y, pad_type: "TEST"});
+    const trackRecord = line => {
+        const id = identity(line);
+        return {id, net: requiredText(line.getState_Net(), `${id} net`),
+            layer: canonicalLayer(line.getState_Layer()),
+            start: [number(line.getState_StartX(), `${id} start x`), number(line.getState_StartY(), `${id} start y`)],
+            end: [number(line.getState_EndX(), `${id} end x`), number(line.getState_EndY(), `${id} end y`)],
+            width: positive(line.getState_LineWidth(), `${id} width`)};
+    };
+    const silkscreenRecord = string => {
+        const id = identity(string);
+        return {id, text: requiredText(string.getState_Content(), `${id} text`),
+            layer: canonicalLayer(string.getState_Layer()),
+            x: number(string.getState_X(), `${id} x`), y: number(string.getState_Y(), `${id} y`),
+            height: positive(string.getState_FontSize(), `${id} height`)};
+    };
+    const nearPoint = (first, second) => Math.hypot(first[0] - second[0], first[1] - second[1]) <= 0.11;
+    const verifyPad = (actual, expected) => {
+        if (actual.net !== expected.net || actual.layer !== expected.layer ||
+                !nearPoint([actual.x, actual.y], [expected.x, expected.y])) {
+            throw new Error(`${actual.id}: native TEST pad does not match requested net/layer/position`);
+        }
+    };
+    const verifyTrack = (actual, expected) => {
+        const endpoints = (nearPoint(actual.start, expected.start) && nearPoint(actual.end, expected.end)) ||
+            (nearPoint(actual.start, expected.end) && nearPoint(actual.end, expected.start));
+        if (actual.net !== expected.net || actual.layer !== expected.layer ||
+                Math.abs(actual.width - expected.width) > 0.11 || !endpoints) {
+            throw new Error(`${actual.id}: native track does not match requested net/layer/endpoints/width`);
+        }
+    };
+    const verifySilkscreen = (actual, expected) => {
+        if (actual.text !== expected.text || actual.layer !== expected.layer ||
+                !nearPoint([actual.x, actual.y], [expected.x, expected.y]) ||
+                Math.abs(actual.height - expected.height) > 0.11) {
+            throw new Error(`${actual.id}: native silkscreen does not match requested text/layer/position/height`);
+        }
     };
 
     let project;
@@ -157,21 +328,169 @@ return (async () => {
     const operation = args.operation ?? "read_board";
     if (operation === "save") return await eda.pcb_Document.save();
     if (operation === "detailed_drc") {
-        return args.profile?.ruleIds?.length > 0
-            ? await eda.pcb_Drc.checkDetailed(args.profile)
-            : await eda.pcb_Drc.checkDetailed();
+        try {
+            return await eda.pcb_Drc.checkDetailed({includeGroups: true,
+                ...(args.profile?.ruleIds?.length ? {ruleIds: args.profile.ruleIds} : {})});
+        } catch (err) {
+            const message = String(err?.message ?? err);
+            if (err?.code === "INCOMPLETE_RESULT" || message.includes("INCOMPLETE_RESULT")) {
+                return {state: "incomplete", code: "INCOMPLETE_RESULT", failedItems: 0,
+                    totalCount: 0, violations: [], errors: [message]};
+            }
+            throw err;
+        }
     }
     if (operation === "export_testpoints") {
         const file = await eda.pcb_ManufactureData.getTestPointFile("boardbringup-testpoints", "csv");
-        if (typeof file === "string") return {csv: file};
-        if (file && typeof file.text === "function") return {csv: await file.text()};
-        throw new Error("Testpoint export did not return CSV text or a readable File");
+        const csv = typeof file === "string" ? file : file && typeof file.text === "function"
+            ? await file.text() : null;
+        if (typeof csv !== "string") {
+            throw new Error("Testpoint export did not return CSV text or a readable File");
+        }
+        const pad_canvas_positions = Object.create(null);
+        for (const pad of await allNativePads()) {
+            if (pad.getState_PadType() !== 1) continue;
+            const id = identity(pad);
+            const x = number(pad.getState_X(), `${id} x`);
+            const y = number(pad.getState_Y(), `${id} y`);
+            const converted = await eda.pcb_Document.convertDataOriginToCanvasOrigin(x, y);
+            if (!converted || typeof converted !== "object") {
+                throw new Error(`${id}: canvas origin conversion returned no point`);
+            }
+            pad_canvas_positions[id] = [number(converted.x, `${id} canvas x`),
+                number(converted.y, `${id} canvas y`)];
+        }
+        return {csv, pad_canvas_positions};
     }
     if (operation === "ratline_page") {
-        const page = await ratlinePage(args.cursor ?? undefined);
+        const page = await ratlinePage(args.cursor ?? undefined, args.net ?? undefined);
         return {ratlines: page.items.map((item, index) => ratline(item, `${args.cursor ?? "first"}:${index}`))
-            .filter(item => item.net === args.net),
+            .filter(item => args.net == null || item.net === args.net),
             next_cursor: page.nextCursor, complete: !page.hasMore};
+    }
+    if (operation === "apply_write_plan") {
+        // Validate the entire data-only plan before creating the first primitive.
+        const plan = validatePrimitives(args.plan, "plan");
+        const d = positive(args.padDiameterMil ?? 40.0, "padDiameterMil");
+        const [nativeNets, nativePads] = await Promise.all([
+            eda.pcb_Net.getAllNetsName(), allNativePads()
+        ]);
+        if (!Array.isArray(nativeNets)) throw new Error("Native net API returned no array");
+        const nets = new Set(nativeNets.map(net => requiredText(net, "native net")));
+        for (const target of [...plan.testpoints, ...plan.tracks, ...plan.nets.map(net => ({net: net.name}))]) {
+            if (!nets.has(target.net)) throw new Error(`Target network does not exist: ${target.net}`);
+        }
+        const usedNumbers = new Set(nativePads.map(pad => textOrNull(pad.getState_PadNumber())));
+        let nextNumber = 900001;
+        const nextPadNumber = () => {
+            while (usedNumbers.has(String(nextNumber))) nextNumber += 1;
+            if (!Number.isSafeInteger(nextNumber)) throw new Error("Numeric pad numbers exhausted");
+            const value = String(nextNumber);
+            usedNumbers.add(value);
+            nextNumber += 1;
+            return value;
+        };
+        const usedIds = new Set(nativePads.map(identity));
+        const created_ids = [];
+        const register = (created, readback) => {
+            if (!created || !readback) throw new Error("Created native primitive cannot be read back");
+            const id = identity(created);
+            if (identity(readback) !== id || usedIds.has(id)) {
+                throw new Error(`${id}: native creation returned a mismatched or colliding identity`);
+            }
+            usedIds.add(id);
+            created_ids.push(id);
+        };
+        const testpoints = [];
+        const tracks = [];
+        const silkscreen = [];
+        for (const tp of plan.testpoints) {
+            const lid = layerId(tp.layer);
+            const created = await eda.pcb_PrimitivePad.create(lid, nextPadNumber(), tp.x, tp.y,
+                0, ["ELLIPSE", d, d], tp.net, null, 0, 0, 0, false, 1);
+            if (!created) throw new Error("Native TEST pad creation returned no primitive");
+            const actual = await eda.pcb_PrimitivePad.get(created.getState_PrimitiveId());
+            if (!actual) throw new Error(`${identity(created)}: created TEST pad is missing`);
+            const record = padRecord(actual);
+            verifyPad(record, tp);
+            register(created, actual);
+            testpoints.push(testpointRecord(record));
+        }
+        for (const trk of plan.tracks) {
+            const lid = layerId(trk.layer);
+            const created = await eda.pcb_PrimitiveLine.create(trk.net, lid, trk.start[0], trk.start[1],
+                trk.end[0], trk.end[1], trk.width, false);
+            if (!created) throw new Error("Native track creation returned no primitive");
+            const actual = await eda.pcb_PrimitiveLine.get(created.getState_PrimitiveId());
+            if (!actual) throw new Error(`${identity(created)}: created track is missing`);
+            const record = trackRecord(actual);
+            verifyTrack(record, trk);
+            register(created, actual);
+            tracks.push(record);
+        }
+        for (const silk of plan.silkscreen) {
+            const lid = layerId(silk.layer);
+            const created = await eda.pcb_PrimitiveString.create(lid, silk.x, silk.y, silk.text, "",
+                silk.height, 6, 5, 0, false, 0, false, false);
+            if (!created) throw new Error("Native silkscreen creation returned no primitive");
+            const actual = await eda.pcb_PrimitiveString.get(created.getState_PrimitiveId());
+            if (!actual) throw new Error(`${identity(created)}: created silkscreen is missing`);
+            const record = silkscreenRecord(actual);
+            verifySilkscreen(record, silk);
+            register(created, actual);
+            silkscreen.push(record);
+        }
+        return {created_ids, testpoints, tracks, silkscreen};
+    }
+    if (operation === "readback_receipt") {
+        const receipt = validatePrimitives(args.receipt, "receipt", true);
+        const pads = [];
+        const testpoints = [];
+        const tracks = [];
+        const silkscreen = [];
+        const missing_ids = [];
+        const errors = [];
+        for (const tp of receipt.testpoints) {
+            try {
+                const actual = await eda.pcb_PrimitivePad.get(tp.pad_id);
+                if (!actual) { missing_ids.push(tp.pad_id); continue; }
+                const record = padRecord(actual);
+                if (record.id !== tp.pad_id || tp.id !== `tp:${record.id}`) {
+                    throw new Error(`${tp.pad_id}: TEST pad identity does not match receipt`);
+                }
+                verifyPad(record, tp);
+                pads.push(record);
+                testpoints.push(testpointRecord(record));
+            } catch (err) {
+                errors.push(`${tp.pad_id}: ${String(err?.message ?? err)}`);
+            }
+        }
+        for (const trk of receipt.tracks) {
+            try {
+                const actual = await eda.pcb_PrimitiveLine.get(trk.id);
+                if (!actual) { missing_ids.push(trk.id); continue; }
+                const record = trackRecord(actual);
+                if (record.id !== trk.id) throw new Error(`${trk.id}: track identity does not match receipt`);
+                verifyTrack(record, trk);
+                tracks.push(record);
+            } catch (err) {
+                errors.push(`${trk.id}: ${String(err?.message ?? err)}`);
+            }
+        }
+        for (const silk of receipt.silkscreen) {
+            try {
+                const actual = await eda.pcb_PrimitiveString.get(silk.id);
+                if (!actual) { missing_ids.push(silk.id); continue; }
+                const record = silkscreenRecord(actual);
+                if (record.id !== silk.id) throw new Error(`${silk.id}: silkscreen identity does not match receipt`);
+                verifySilkscreen(record, silk);
+                silkscreen.push(record);
+            } catch (err) {
+                errors.push(`${silk.id}: ${String(err?.message ?? err)}`);
+            }
+        }
+        return {pads, testpoints, tracks, silkscreen, missing_ids, errors,
+            complete: missing_ids.length === 0 && errors.length === 0};
     }
     if (operation !== "read_board") throw new Error(`Unsupported bridge operation: ${operation}`);
 

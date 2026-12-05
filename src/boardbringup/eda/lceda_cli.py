@@ -13,16 +13,19 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TypeAlias
 
-from boardbringup.ir.models import BoardSelector, CircuitIR, FrozenModel, RawBoard
+from boardbringup.ir.models import (
+    BoardSelector, CircuitIR, FrozenModel, IrPad, IrTestPoint, IrTrack, RawBoard,
+)
 from boardbringup.ir.normalize import normalize_raw_board
 
 from .ports import (
     BackendCapabilities, DrcProfile, DrcReport, DrcViolation, EditorSession,
-    NetRef, RatlinePage, Readback, StagedProject, TestPointEntry, TestPointReport,
+    NetRef, RatlinePage, Readback, SilkscreenWrite, StagedProject, TestPointEntry, TestPointReport,
     ValidatedWritePlan, WriteReceipt,
 )
 
@@ -41,6 +44,64 @@ class DoctorReport(FrozenModel):
     executable: str | None = None
     version: str | None = None
     errors: tuple[str, ...] = ()
+
+
+class _NativeWriteResult(FrozenModel):
+    created_ids: tuple[str, ...]
+    testpoints: tuple[IrTestPoint, ...]
+    tracks: tuple[IrTrack, ...]
+    silkscreen: tuple[SilkscreenWrite, ...]
+
+
+def _layer_id(value: str) -> int:
+    names = {"TopLayer": 1, "BottomLayer": 2, "TopSilkscreen": 3,
+             "BottomSilkscreen": 4, "BoardOutline": 11, "MultiLayer": 12, "Mechanical14": 14}
+    if value in names:
+        return names[value]
+    match = re.fullmatch(r"(?:Layer_)?([0-9]+)", value)
+    if match is not None:
+        result = int(match.group(1))
+        if 0 < result <= 2**53 - 1:
+            return result
+    match = re.fullmatch(r"InnerLayer([0-9]+)", value)
+    if match is not None and 1 <= int(match.group(1)) <= 30:
+        return int(match.group(1)) + 14
+    raise LcedaCliError(f"Unknown layer: {value!r}")
+
+
+def _canonical_layer(value: str) -> str:
+    result = _layer_id(value)
+    return {1: "TopLayer", 2: "BottomLayer", 3: "TopSilkscreen", 4: "BottomSilkscreen",
+            11: "BoardOutline", 12: "MultiLayer", 14: "Mechanical14"}.get(result, f"Layer_{result}")
+
+
+def _near_point(first: tuple[float, float], second: tuple[float, float]) -> bool:
+    return math.hypot(first[0] - second[0], first[1] - second[1]) <= 0.11
+
+
+def _testpoint_matches(actual: IrTestPoint, expected: IrTestPoint) -> bool:
+    return (actual.pad_type == expected.pad_type == "TEST" and actual.net == expected.net and
+            actual.layer == _canonical_layer(expected.layer) and
+            _near_point((actual.x, actual.y), (expected.x, expected.y)))
+
+
+def _pad_matches(actual: IrPad, expected: IrTestPoint) -> bool:
+    return (actual.pad_type == "TEST" and actual.hole_diameter == 0 and
+            actual.net == expected.net and actual.layer == _canonical_layer(expected.layer) and
+            _near_point((actual.x, actual.y), (expected.x, expected.y)))
+
+
+def _track_matches(actual: IrTrack, expected: IrTrack) -> bool:
+    endpoints = ((_near_point(actual.start, expected.start) and _near_point(actual.end, expected.end)) or
+                 (_near_point(actual.start, expected.end) and _near_point(actual.end, expected.start)))
+    return (actual.net == expected.net and actual.layer == _canonical_layer(expected.layer) and
+            abs(actual.width - expected.width) <= 0.11 and endpoints)
+
+
+def _silkscreen_matches(actual: SilkscreenWrite, expected: SilkscreenWrite) -> bool:
+    return (actual.text == expected.text and actual.layer == _canonical_layer(expected.layer) and
+            _near_point((actual.x, actual.y), (expected.x, expected.y)) and
+            abs(actual.height - expected.height) <= 0.11)
 
 
 def discover_executable() -> Path | None:
@@ -274,6 +335,78 @@ def stage_readonly_copy(
     return staged, cleanup
 
 
+def stage_writable_copy(
+    source: Path, selector: BoardSelector | None = None, *, base_dir: Path | None = None,
+) -> tuple[StagedProject, Callable[[], tuple[str, ...]]]:
+    """Stage verified writable bytes; cleanup reports unreleased Windows handles."""
+
+    original = Path(source).expanduser()
+    if _is_link(original):
+        raise ValueError("Project symlinks/junctions are not supported")
+    original = original.resolve(strict=True)
+    fingerprint = source_sha256(original)
+    staging_base = Path(base_dir if base_dir is not None else tempfile.gettempdir()).resolve(strict=True)
+    if not staging_base.is_dir():
+        raise ValueError("Staging base_dir must be a directory")
+    if original.is_dir() and staging_base.is_relative_to(original):
+        raise ValueError("Staging directory must be outside the source project")
+    temporary = Path(tempfile.mkdtemp(prefix="bb_stage_", dir=staging_base)).resolve(strict=True)
+    staged_path = temporary / original.name
+
+    def remove_temporary() -> tuple[str, ...]:
+        # Validate the absolute deletion target before every recursive removal.
+        failures: list[str] = []
+        for attempt in range(4):
+            if not temporary.exists():
+                return ()
+            if (temporary.resolve() != temporary or temporary.parent != staging_base or
+                    temporary == original or temporary.is_relative_to(original) or _is_link(temporary)):
+                raise LcedaCliError(f"Refusing cleanup of an unsafe staging path: {temporary}")
+            try:
+                shutil.rmtree(temporary)
+            except OSError as error:
+                failures.append(f"attempt {attempt + 1}: {error}")
+            if not temporary.exists():
+                return ()
+            if attempt < 3:
+                time.sleep(0.25)
+        detail = "; ".join(failures) or "directory still exists after removal"
+        return (f"Writable staging cleanup warning: {temporary} remains after 4 attempts ({detail})",)
+
+    def cleanup() -> tuple[str, ...]:
+        source_error: LcedaCliError | None = None
+        try:
+            if source_sha256(original) != fingerprint:
+                source_error = LcedaCliError("Source project SHA256 changed during writable staging")
+        except (OSError, ValueError) as error:
+            source_error = LcedaCliError(f"Unable to verify source project SHA256: {error}")
+        cleanup_warnings = remove_temporary()
+        if source_error is not None:
+            for warning in cleanup_warnings:
+                source_error.add_note(warning)
+            raise source_error
+        return cleanup_warnings
+
+    try:
+        if original.is_dir():
+            shutil.copytree(original, staged_path)
+        else:
+            shutil.copy2(original, staged_path)
+        if source_sha256(staged_path) != fingerprint or source_sha256(original) != fingerprint:
+            raise LcedaCliError("Source changed or staged copy fingerprint does not match")
+        staged = StagedProject(source_path=original, staged_path=staged_path,
+                               source_sha256=fingerprint, selector=selector or BoardSelector())
+    except BaseException as error:
+        try:
+            cleanup_warnings = cleanup()
+        except LcedaCliError as cleanup_error:
+            raise LcedaCliError(f"Staging failed: {error}; cleanup failed: {cleanup_error}") from cleanup_error
+        for warning in cleanup_warnings:
+            error.add_note(warning)
+        raise
+    return staged, cleanup
+
+
 class LcedaCliBackend:
     """EDABackend implemented through the official executable, never a shell."""
 
@@ -283,10 +416,14 @@ class LcedaCliBackend:
         self.executable = Path(executable) if executable is not None else discover_executable()
         self.timeout_ms = timeout_ms
         self._snapshots: dict[str, CircuitIR] = {}
+        self._dirty_sessions: set[str] = set()
 
     def capabilities(self) -> BackendCapabilities:
-        return BackendCapabilities(read=True, save=True, paginated_ratlines=True,
-                                   detailed_drc=True, export_testpoints=True)
+        return BackendCapabilities(
+            read=True, write_testpoints=True, write_short_branches=True, write_silkscreen=True,
+            save=True, persistent_readback=True, paginated_ratlines=True, detailed_drc=True,
+            export_testpoints=True, via_mask_opening=False, bottom_placement=False, pour_rebuild=False,
+        )
 
     def _run(self, arguments: list[str]) -> subprocess.CompletedProcess[str]:
         if self.executable is None:
@@ -377,6 +514,7 @@ class LcedaCliBackend:
         if session.project.selector.board_name is not None and raw.board_name != session.project.selector.board_name:
             raise LcedaCliError("Online bridge returned a different board name")
         self._snapshots[session.session_id] = normalize_raw_board(raw)
+        self._dirty_sessions.discard(session.session_id)
         return raw
 
     def close_destroy(self, session: EditorSession) -> None:
@@ -390,6 +528,7 @@ class LcedaCliBackend:
             raise
         finally:
             self._snapshots.pop(session.session_id, None)
+            self._dirty_sessions.discard(session.session_id)
             if failure is not None:
                 try:
                     self.abort(session)
@@ -405,12 +544,145 @@ class LcedaCliBackend:
                 raise LcedaCliError("Session abort returned boolean false")
         finally:
             self._snapshots.pop(session.session_id, None)
+            self._dirty_sessions.discard(session.session_id)
 
     def apply(self, session: EditorSession, plan: ValidatedWritePlan) -> WriteReceipt:
-        raise NotImplementedError("Native testpoint/branch writes are deferred to Phase 2")
+        if not session.writable:
+            raise LcedaCliError("Writing to a read-only inspection session is prohibited")
+        snapshot = self._snapshots.get(session.session_id)
+        if snapshot is None or snapshot.snapshot_id != plan.snapshot_id:
+            raise LcedaCliError("Write plan is not bound to this session's current snapshot")
+        if not (plan.testpoints or plan.tracks or plan.silkscreen):
+            raise LcedaCliError("Write plan must contain at least one primitive")
+        if any(point.pad_type != "TEST" for point in plan.testpoints):
+            raise LcedaCliError("Write plan testpoints must use native TEST pads")
+        native_nets = {net.name: net for net in snapshot.nets}
+        for net in plan.nets:
+            if (net.snapshot_id != plan.snapshot_id or net.name not in native_nets or
+                    (net.id is not None and net.id != native_nets[net.name].id)):
+                raise LcedaCliError(f"Write plan network reference does not exist: {net.name}")
+        for primitive in (*plan.testpoints, *plan.tracks):
+            if primitive.net not in native_nets:
+                raise LcedaCliError(f"Write plan target network does not exist: {primitive.net}")
+        for primitive in (*plan.testpoints, *plan.tracks, *plan.silkscreen):
+            _layer_id(primitive.layer)
+
+        self._dirty_sessions.add(session.session_id)
+        value = _object(self._invoke(session, "apply_write_plan", {
+            "plan": _object(plan.model_dump(mode="json"), "write plan"),
+        }), "native write result")
+        for field in ("created_ids", "testpoints", "tracks", "silkscreen"):
+            if not isinstance(value.get(field), list):
+                raise LcedaCliError(f"Native write result omitted the {field} array")
+        try:
+            result = _NativeWriteResult.model_validate_json(json.dumps(value, allow_nan=False), strict=True)
+        except ValueError as error:
+            raise LcedaCliError(f"Invalid native write result: {error}") from error
+        if (len(result.testpoints) != len(plan.testpoints) or len(result.tracks) != len(plan.tracks) or
+                len(result.silkscreen) != len(plan.silkscreen)):
+            raise LcedaCliError("Native write result counts do not match the plan")
+        for actual_tp, expected_tp in zip(result.testpoints, plan.testpoints, strict=True):
+            if (not actual_tp.pad_id or actual_tp.id != f"tp:{actual_tp.pad_id}" or
+                    not _testpoint_matches(actual_tp, expected_tp)):
+                raise LcedaCliError(f"Native TEST pad does not match the plan: {actual_tp.id}")
+        for actual_track, expected_track in zip(result.tracks, plan.tracks, strict=True):
+            if not _track_matches(actual_track, expected_track):
+                raise LcedaCliError(f"Native track does not match the plan: {actual_track.id}")
+        for actual_silk, expected_silk in zip(result.silkscreen, plan.silkscreen, strict=True):
+            if not _silkscreen_matches(actual_silk, expected_silk):
+                raise LcedaCliError(f"Native silkscreen does not match the plan: {actual_silk.id}")
+        primitive_ids = (*[point.pad_id for point in result.testpoints],
+                         *[track.id for track in result.tracks], *[silk.id for silk in result.silkscreen])
+        existing_ids = {primitive.id for primitive in (*snapshot.pads, *snapshot.tracks, *snapshot.vias,
+                                                       *snapshot.components, *snapshot.pours,
+                                                       *snapshot.poured_regions, *snapshot.fills,
+                                                       *snapshot.regions)}
+        if (len(result.created_ids) != len(primitive_ids) or
+                len(set(primitive_ids)) != len(primitive_ids) or
+                set(result.created_ids) != set(primitive_ids) or existing_ids.intersection(primitive_ids)):
+            raise LcedaCliError("Native write identities are missing, duplicated, or collide with the snapshot")
+        return WriteReceipt(plan_id=plan.plan_id, snapshot_id=plan.snapshot_id,
+                            created_ids=result.created_ids, testpoints=result.testpoints,
+                            tracks=result.tracks, silkscreen=result.silkscreen, evidence_ids=plan.evidence_ids)
 
     def readback(self, session: EditorSession, receipt: WriteReceipt) -> Readback:
-        raise NotImplementedError("Persistent write receipt readback is deferred to Phase 2")
+        # A reopened copy has a new snapshot. The saved native identities in the
+        # receipt, rather than the previous session's cache, bind this verification.
+        expected_ids = (*[point.pad_id for point in receipt.testpoints],
+                        *[track.id for track in receipt.tracks], *[silk.id for silk in receipt.silkscreen])
+        try:
+            if not expected_ids or len(set(expected_ids)) != len(expected_ids):
+                raise LcedaCliError("Readback receipt has no primitives or has duplicate native identities")
+            value = _object(self._invoke(session, "readback_receipt", {
+                "receipt": _object(receipt.model_dump(mode="json"), "write receipt"),
+            }), "native receipt readback")
+            for field in ("pads", "testpoints", "tracks", "silkscreen", "missing_ids", "errors"):
+                if not isinstance(value.get(field), list):
+                    raise LcedaCliError(f"Native readback omitted the {field} array")
+            if type(value.get("complete")) is not bool:
+                raise LcedaCliError("Native readback omitted an explicit boolean completion state")
+            result = Readback.model_validate_json(
+                json.dumps({**value, "snapshot_id": receipt.snapshot_id}, allow_nan=False), strict=True,
+            )
+            missing = list(result.missing_ids)
+            errors = list(result.errors)
+            valid_pads: list[IrPad] = []
+            valid_testpoints: list[IrTestPoint] = []
+            valid_tracks: list[IrTrack] = []
+            valid_silkscreen: list[SilkscreenWrite] = []
+            if not result.complete:
+                errors.append("Native receipt readback was explicitly incomplete")
+
+            expected_pad_ids = {point.pad_id for point in receipt.testpoints}
+            expected_tp_ids = {point.id for point in receipt.testpoints}
+            for label, records, ids in (
+                ("pads", result.pads, expected_pad_ids),
+                ("testpoints", result.testpoints, expected_tp_ids),
+                ("tracks", result.tracks, {track.id for track in receipt.tracks}),
+                ("silkscreen", result.silkscreen, {silk.id for silk in receipt.silkscreen}),
+            ):
+                returned_ids = [record.id for record in records]
+                if len(set(returned_ids)) != len(returned_ids):
+                    errors.append(f"Native readback contains duplicate {label} identities")
+                unexpected = sorted(set(returned_ids).difference(ids))
+                if unexpected:
+                    errors.append(f"Native readback contains unexpected {label}: {unexpected}")
+
+            for expected_tp in receipt.testpoints:
+                pads = [pad for pad in result.pads if pad.id == expected_tp.pad_id]
+                points = [point for point in result.testpoints if point.id == expected_tp.id]
+                if not pads or not points:
+                    missing.append(expected_tp.pad_id)
+                elif (len(pads) != 1 or len(points) != 1 or points[0].pad_id != expected_tp.pad_id or
+                      not _pad_matches(pads[0], expected_tp) or not _testpoint_matches(points[0], expected_tp) or
+                      not _near_point((pads[0].x, pads[0].y), (points[0].x, points[0].y))):
+                    errors.append(f"Persistent TEST pad does not match the receipt: {expected_tp.pad_id}")
+                else:
+                    valid_pads.append(pads[0])
+                    valid_testpoints.append(points[0])
+            for expected_track in receipt.tracks:
+                tracks = [track for track in result.tracks if track.id == expected_track.id]
+                if not tracks:
+                    missing.append(expected_track.id)
+                elif len(tracks) != 1 or not _track_matches(tracks[0], expected_track):
+                    errors.append(f"Persistent track does not match the receipt: {expected_track.id}")
+                else:
+                    valid_tracks.append(tracks[0])
+            for expected_silk in receipt.silkscreen:
+                silkscreen = [silk for silk in result.silkscreen if silk.id == expected_silk.id]
+                if not silkscreen:
+                    missing.append(expected_silk.id)
+                elif len(silkscreen) != 1 or not _silkscreen_matches(silkscreen[0], expected_silk):
+                    errors.append(f"Persistent silkscreen does not match the receipt: {expected_silk.id}")
+                else:
+                    valid_silkscreen.append(silkscreen[0])
+            return Readback(snapshot_id=receipt.snapshot_id, pads=tuple(valid_pads),
+                            testpoints=tuple(valid_testpoints), tracks=tuple(valid_tracks),
+                            silkscreen=tuple(valid_silkscreen), missing_ids=tuple(dict.fromkeys(missing)),
+                            errors=tuple(errors), complete=result.complete and not missing and not errors)
+        except (LcedaCliError, ValueError, TypeError) as error:
+            return Readback(snapshot_id=receipt.snapshot_id, complete=False,
+                            missing_ids=tuple(dict.fromkeys(expected_ids)), errors=(str(error),))
 
     def save(self, session: EditorSession) -> bool:
         if not session.writable:
@@ -490,6 +762,22 @@ class LcedaCliBackend:
             text = value.get("csv")
             if not isinstance(text, str) or not text.strip():
                 raise LcedaCliError("Testpoint export has no CSV text")
+            canvas_positions: dict[str, tuple[float, float]] = {}
+            tolerance = 0.0001
+            if "pad_canvas_positions" in value:
+                positions = value["pad_canvas_positions"]
+                if not isinstance(positions, dict):
+                    raise LcedaCliError("pad_canvas_positions must be an object")
+                for pad_id, position in positions.items():
+                    if not pad_id or not isinstance(position, list) or len(position) != 2:
+                        raise LcedaCliError("Canvas positions must map pad identities to [x, y]")
+                    cx, cy = position
+                    if (isinstance(cx, bool) or not isinstance(cx, (int, float)) or
+                            isinstance(cy, bool) or not isinstance(cy, (int, float)) or
+                            not math.isfinite(cx) or not math.isfinite(cy)):
+                        raise LcedaCliError(f"Canvas position must contain finite coordinates: {pad_id}")
+                    canvas_positions[pad_id] = (float(cx), float(cy))
+                tolerance = 0.15
             reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), strict=True)
             if not reader.fieldnames:
                 raise LcedaCliError("Testpoint export has no CSV header")
@@ -504,7 +792,7 @@ class LcedaCliBackend:
             if not {"net", "layer", "x", "y"}.issubset(normalized_headers):
                 raise LcedaCliError(f"Unsupported testpoint CSV header: {reader.fieldnames}")
             snapshot = self._snapshots.get(session.session_id)
-            if snapshot is None:
+            if snapshot is None or session.session_id in self._dirty_sessions:
                 snapshot = normalize_raw_board(self.read_board(session))
             entries: list[TestPointEntry] = []
             seen: set[str] = set()
@@ -515,13 +803,16 @@ class LcedaCliBackend:
                         raise LcedaCliError("Malformed testpoint CSV row")
                     record[headers[header]] = item.strip()
                 layer = {"1": "TopLayer", "2": "BottomLayer", "Top": "TopLayer",
-                         "Bottom": "BottomLayer"}.get(record["layer"], record["layer"])
+                         "Bottom": "BottomLayer", "Top Layer": "TopLayer",
+                         "Bottom Layer": "BottomLayer"}.get(record["layer"], record["layer"])
                 x, y = _csv_coordinate_mil(record["x"]), _csv_coordinate_mil(record["y"])
                 pad_id = record.get("pad_id")
                 matches = [pad for pad in snapshot.pads if pad.pad_type == "TEST" and
                            pad.net == record["net"] and pad.layer == layer and
-                           math.isclose(pad.x, x, abs_tol=0.0001, rel_tol=0) and
-                           math.isclose(pad.y, y, abs_tol=0.0001, rel_tol=0) and
+                           math.isclose(canvas_positions.get(pad.id, (pad.x, pad.y))[0], x,
+                                        abs_tol=tolerance, rel_tol=0) and
+                           math.isclose(canvas_positions.get(pad.id, (pad.x, pad.y))[1], y,
+                                        abs_tol=tolerance, rel_tol=0) and
                            (pad_id is None or pad.id == pad_id)]
                 if len(matches) != 1:
                     raise LcedaCliError("CSV testpoint cannot be uniquely bound to a snapshot TEST pad in mil")
@@ -540,4 +831,4 @@ class LcedaCliBackend:
 
 
 __all__ = ["DoctorReport", "LcedaCliBackend", "LcedaCliError", "discover_executable",
-           "parse_cli_json", "source_sha256", "stage_readonly_copy"]
+           "parse_cli_json", "source_sha256", "stage_readonly_copy", "stage_writable_copy"]

@@ -6,7 +6,7 @@ from typing import Literal, Protocol
 
 from pydantic import ConfigDict, Field, computed_field, model_validator
 
-from boardbringup.eda.ports import EDABackend, EditorSession, StagedProject, WriteReceipt
+from boardbringup.eda.ports import DrcProfile, EDABackend, EditorSession, StagedProject, WriteReceipt
 from boardbringup.ir.models import CircuitIR, FrozenModel
 
 GateStatus = Literal["pass", "fail", "error"]
@@ -25,6 +25,8 @@ class GateContext(FrozenModel):
     baseline_drc_ids: tuple[str, ...] = ()
     saved: bool = False
     reopened_from_disk: bool = False
+    reopened_ir: CircuitIR | None = None
+    drc_profile: DrcProfile = Field(default_factory=DrcProfile)
 
     @model_validator(mode="after")
     def require_bound_receipt(self) -> GateContext:

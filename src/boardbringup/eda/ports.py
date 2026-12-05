@@ -90,6 +90,7 @@ class WriteReceipt(FrozenModel):
     created_ids: tuple[str, ...] = ()
     testpoints: tuple[IrTestPoint, ...] = ()
     tracks: tuple[IrTrack, ...] = ()
+    silkscreen: tuple[SilkscreenWrite, ...] = ()
     evidence_ids: tuple[str, ...] = ()
 
 
@@ -98,6 +99,7 @@ class Readback(FrozenModel):
     pads: tuple[IrPad, ...] = ()
     testpoints: tuple[IrTestPoint, ...] = ()
     tracks: tuple[IrTrack, ...] = ()
+    silkscreen: tuple[SilkscreenWrite, ...] = ()
     complete: bool = False
     missing_ids: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()

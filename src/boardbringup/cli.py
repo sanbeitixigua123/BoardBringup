@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from boardbringup import __version__
+from boardbringup.dft import DftPlanReport, StrategyLevel, plan_dft, run_dft_apply
+from boardbringup.dft.workflow import validate_dft_output_path
 from boardbringup.eda.lceda_cli import (
     DoctorReport, LcedaCliBackend, LcedaCliError, stage_readonly_copy,
 )
@@ -144,6 +146,104 @@ def _summary(ir: CircuitIR) -> str:
     ])
 
 
+_DEFAULT_DFT_LEVELS: tuple[StrategyLevel, ...] = ("L0", "L1", "L3", "L4")
+_DFT_LEVELS: dict[str, StrategyLevel] = {level: level for level in (*_DEFAULT_DFT_LEVELS, "L2", "L_EXT")}
+
+
+def _strategy_levels(value: str) -> tuple[StrategyLevel, ...]:
+    levels = []
+    for token in value.split(","):
+        level = _DFT_LEVELS.get(token.strip())
+        if level is None:
+            raise argparse.ArgumentTypeError(f"Unknown DFT strategy level: {token!r}")
+        levels.append(level)
+    return tuple(levels)
+
+
+def _add_dft_commands(parser: argparse.ArgumentParser) -> None:
+    commands = parser.add_subparsers(dest="dft_command", required=True)
+    plan = commands.add_parser("plan", help="Inspect and plan safe testpoint placement")
+    plan.add_argument("--mode", choices=("auto", "online", "offline"), default="auto")
+    plan.add_argument("--out", type=Path, metavar="PATH", help="Write the DFT plan as JSON")
+    apply = commands.add_parser("apply", help="Publish an independently verified project copy")
+    apply.add_argument("--out-project", required=True, type=Path, metavar="PATH")
+    apply.add_argument("--report", type=Path, metavar="PATH", help="Write the transaction report as JSON")
+    for command in (plan, apply):
+        command.add_argument("project_path", type=Path)
+        command.add_argument("--board", metavar="NAME")
+        command.add_argument("--pcb-uuid", metavar="UUID")
+        command.add_argument("--net", action="append", metavar="NET", help="Select a net (repeatable)")
+        command.add_argument("--allow-levels", type=_strategy_levels, default=_DEFAULT_DFT_LEVELS,
+                             metavar="L0,L1,L3,L4")
+        command.add_argument("--side", choices=("top", "bottom", "either"), default="top")
+        command.add_argument("--no-prefer-reuse", dest="prefer_reuse", action="store_false")
+        command.add_argument("--json", action="store_true", help="Print structured JSON")
+
+
+def _dft_plan_summary(plan: DftPlanReport) -> str:
+    return "\n".join([
+        f"Snapshot: {plan.snapshot_id or 'unavailable'}",
+        f"Selected nets: {len(plan.selected_nets)}; decisions: {len(plan.decisions)}; "
+        f"refusals: {len(plan.refusals)}",
+        *(f"{decision.net.name}: {decision.selected_level} ({decision.action})" for decision in plan.decisions),
+        *(f"Refused {refusal.net_name}: {refusal.reason_code}" for refusal in plan.refusals),
+        *(f"Warning: {warning}" for warning in plan.warnings),
+    ])
+
+
+def _validate_report_path(source: Path, target: Path, report: Path) -> None:
+    _validate_output_path(source, report)
+    resolved_report = validate_dft_output_path(source, report)
+    if (resolved_report.is_relative_to(target) or target.is_relative_to(resolved_report) or
+            (target.exists() and resolved_report.exists() and resolved_report.samefile(target))):
+        raise ValueError("--report must be separate from --out-project")
+    if not resolved_report.parent.is_dir() or (resolved_report.exists() and not resolved_report.is_file()):
+        raise ValueError("--report must be a file in an existing directory")
+
+
+def _run_dft(options: argparse.Namespace) -> int:
+    source = options.project_path.expanduser()
+    selector = BoardSelector(board_name=options.board, pcb_uuid=options.pcb_uuid)
+    if options.dft_command == "plan":
+        source = source.resolve(strict=True)
+        output = options.out.expanduser() if options.out is not None else None
+        if output is not None:
+            _validate_output_path(source, output)
+        plan = plan_dft(_inspect(source, selector, options.mode), net_names=options.net,
+                        allowed_levels=options.allow_levels, side=options.side, prefer_reuse=options.prefer_reuse)
+        if output is not None:
+            output.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        print(plan.model_dump_json(indent=2) if options.json else _dft_plan_summary(plan))
+        return 2 if not plan.decisions and plan.refusals else 0
+
+    target = validate_dft_output_path(source, options.out_project)
+    report = options.report.expanduser() if options.report is not None else None
+    if report is not None:
+        _validate_report_path(source, target, report)
+    result = run_dft_apply(source, out_project=options.out_project, selector=selector,
+                           net_names=options.net, allowed_levels=options.allow_levels,
+                           side=options.side, prefer_reuse=options.prefer_reuse)
+    if report is not None:
+        _validate_report_path(source, target, report)
+        report.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    if options.json:
+        print(result.model_dump_json(indent=2))
+    else:
+        print(f"DFT apply: {result.status}")
+        print(_dft_plan_summary(result.plan))
+        if result.output_path is not None:
+            print(f"Output: {result.output_path}")
+        if result.verification is not None:
+            for gate in result.verification.results:
+                detail = f" ({gate.message})" if gate.message else ""
+                print(f"{gate.gate_id}: {gate.status}{detail}")
+        for warning in result.cleanup_warnings:
+            print(f"Warning: {warning}")
+        for error in result.errors:
+            print(f"Error: {error}")
+    return 0 if result.status in ("delivered", "reuse_only") else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="boardbringup", description="BoardBringup board inspection")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -158,7 +258,15 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--pcb-uuid", metavar="UUID")
     inspect.add_argument("--json", action="store_true", help="Print CircuitIR JSON")
     inspect.add_argument("--out", type=Path, metavar="PATH", help="Write canonical CircuitIR JSON")
-    options = parser.parse_args(argv)
+    dft = commands.add_parser("dft", help="Plan and verify design-for-test placements")
+    _add_dft_commands(dft)
+    arguments = sys.argv[1:] if argv is None else argv
+    try:
+        options = parser.parse_args(arguments)
+    except SystemExit as error:
+        if arguments[:1] == ["dft"] and error.code == 2:
+            return 1
+        raise
     if options.command is None:
         parser.print_help()
         return 0
@@ -174,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
                 for error in report.errors:
                     print(f"Error: {error}")
             return 0 if report.available else 1
+        if options.command == "dft":
+            return _run_dft(options)
         path = options.project_path.expanduser().resolve(strict=True)
         if options.out is not None:
             _validate_output_path(path, options.out)

@@ -1,0 +1,287 @@
+"""Apply a snapshot-bound DFT plan to an isolated copy and publish verified bytes."""
+
+from __future__ import annotations
+
+import shutil
+import stat
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+
+from boardbringup.eda.lceda_cli import LcedaCliBackend, source_sha256, stage_writable_copy
+from boardbringup.eda.ports import DrcProfile, EDABackend, EditorSession, StagedProject, WriteReceipt
+from boardbringup.ir.models import BoardSelector, FrozenModel
+from boardbringup.ir.normalize import normalize_raw_board
+from boardbringup.verification import (
+    GateContext, GatePipeline, VerificationReport, build_default_gate_pipeline, drc_violation_key,
+)
+from boardbringup.verification.gates import _REQUIRED_GATE_IDS
+
+from .geometry import DftGeometryConfig
+from .planner import DftPlanReport, plan_dft
+from .ports import StrategyLevel
+
+ApplyStatus = Literal["delivered", "reuse_only", "refused", "rejected"]
+StageCopy = Callable[[Path, BoardSelector | None], tuple[StagedProject, Callable[[], tuple[str, ...]]]]
+
+
+class DftApplyResult(FrozenModel):
+    status: ApplyStatus
+    delivered: bool
+    source_sha256: str
+    output_path: Path | None = None
+    output_sha256: str | None = None
+    plan: DftPlanReport
+    receipt: WriteReceipt | None = None
+    verification: VerificationReport | None = None
+    cleanup_warnings: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+
+def _is_link(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def validate_dft_output_path(source: Path, output: Path) -> Path:
+    """Resolve a delivery target only after checking the original path for links."""
+
+    output = output.expanduser()
+    if _is_link(output):
+        raise ValueError(f"Output must not be a symlink or reparse point: {output}")
+    resolved_source, resolved_output = source.resolve(strict=True), output.resolve()
+    if resolved_output.is_relative_to(resolved_source) or (
+        resolved_output.exists() and resolved_output.samefile(resolved_source)
+    ):
+        raise ValueError("Output must be outside the source project")
+    return resolved_output
+
+
+def _validate_delivery_target(source: Path, output: Path) -> Path:
+    target = validate_dft_output_path(source, output)
+    if target.exists() and (source.is_dir() or not target.is_file()):
+        raise FileExistsError(f"Cannot atomically replace the project at {target}")
+    for parent in target.parents:
+        if parent.exists() and not parent.is_dir():
+            raise NotADirectoryError(f"Output parent is not a directory: {parent}")
+    return target
+
+
+@contextmanager
+def _editor_session(
+    backend: EDABackend, project: StagedProject, *, writable: bool, errors: list[str],
+) -> Iterator[EditorSession]:
+    session = backend.open(project, writable=writable)
+    try:
+        yield session
+    finally:
+        try:
+            backend.close_destroy(session)
+        except Exception as error:
+            kind = "Write" if writable else "Reopen"
+            errors.append(f"{kind} session close failed: {type(error).__name__}: {error}")
+
+
+def _check_source(source: Path, expected: str) -> None:
+    if source_sha256(source) != expected:
+        raise ValueError("Source project SHA256 changed during DFT apply")
+
+
+def _create_output_parents(parent: Path, created: list[Path]) -> None:
+    for directory in (*reversed(parent.parents), parent):
+        if not directory.is_dir():
+            try:
+                directory.mkdir()
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise
+            else:
+                created.append(directory)
+
+
+def _cleanup_staging(cleanup: Callable[[], tuple[str, ...]], errors: list[str], warnings: list[str]) -> None:
+    try:
+        warnings.extend(cleanup())
+    except Exception as error:
+        errors.append(f"Staging cleanup failed: {type(error).__name__}: {error}")
+        warnings.extend(getattr(error, "__notes__", ()))
+
+
+def _remove_delivery_scratch(scratch: Path, parent: Path) -> None:
+    if scratch.parent != parent or scratch.resolve() != scratch or _is_link(scratch):
+        raise ValueError(f"Refusing cleanup of an unsafe delivery path: {scratch}")
+    shutil.rmtree(scratch)
+
+
+def run_dft_apply(
+    source_project: Path, *, out_project: Path, backend: EDABackend | None = None,
+    selector: BoardSelector | None = None, net_names: Sequence[str] | None = None,
+    allowed_levels: tuple[StrategyLevel, ...] = ("L0", "L1", "L3", "L4"),
+    side: Literal["top", "bottom", "either"] = "top", prefer_reuse: bool = True,
+    config: DftGeometryConfig | None = None, drc_profile: DrcProfile | None = None,
+    gate_pipeline: GatePipeline | None = None, stage_fn: StageCopy | None = None,
+) -> DftApplyResult:
+    """Double-check the source fingerprint and commit via one same-volume rename."""
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    created_parents: list[Path] = []
+    status: ApplyStatus = "rejected"
+    receipt: WriteReceipt | None = None
+    verification: VerificationReport | None = None
+    cleanup: Callable[[], tuple[str, ...]] | None = None
+    source = source_project.expanduser()
+    initial_sha256 = ""
+    scratch: Path | None = None
+    target: Path | None = None
+    output_sha256: str | None = None
+    verified_sha256: str | None = None
+    plan = DftPlanReport(snapshot_id="", completeness="partial", selected_nets=(),
+                         warnings=("No DFT plan was produced",))
+    phase = "Preflight"
+
+    try:
+        if _is_link(source):
+            raise ValueError(f"Source must not be a symlink or reparse point: {source}")
+        source = source.resolve(strict=True)
+        initial_sha256 = source_sha256(source)
+        target = _validate_delivery_target(source, out_project)
+        profile = drc_profile if drc_profile is not None else DrcProfile()
+        adapter = backend if backend is not None else LcedaCliBackend()
+        pipeline = gate_pipeline if gate_pipeline is not None else build_default_gate_pipeline()
+
+        phase = "Staging"
+        staged, cleanup = (stage_fn or stage_writable_copy)(source, selector)
+        staged_path = staged.staged_path.resolve(strict=True)
+        if (_is_link(staged.staged_path) or staged.source_path != source or
+                staged.source_sha256 != initial_sha256 or staged_path.samefile(source) or
+                staged_path.is_relative_to(source) or source.is_relative_to(staged_path) or
+                target.is_relative_to(staged_path) or staged_path.is_relative_to(target) or
+                source_sha256(staged_path) != initial_sha256):
+            raise ValueError("Staging must provide an independent copy of the original project")
+
+        phase = "Write session"
+        saved = False
+        with _editor_session(adapter, staged, writable=True, errors=errors) as write_session:
+            ir = normalize_raw_board(adapter.read_board(write_session))
+            baseline = adapter.detailed_drc(write_session, profile)
+            if not baseline.complete or baseline.status != "COMPLETE":
+                raise ValueError(": ".join(("Incomplete baseline DRC", baseline.status, *baseline.errors)))
+            baseline_ids = tuple(drc_violation_key(item) for item in baseline.violations)
+            plan = plan_dft(ir, net_names=net_names, allowed_levels=allowed_levels, side=side,
+                            prefer_reuse=prefer_reuse, config=config)
+            if plan.write_plan is not None:
+                write_plan = plan.write_plan
+                receipt = adapter.apply(write_session, write_plan)
+                if (receipt.plan_id != write_plan.plan_id or receipt.snapshot_id != write_plan.snapshot_id or
+                        len(receipt.testpoints) != len(write_plan.testpoints) or
+                        len(receipt.tracks) != len(write_plan.tracks) or
+                        len(receipt.silkscreen) != len(write_plan.silkscreen)):
+                    raise ValueError("Write receipt does not account for the planned primitives")
+                try:
+                    saved = adapter.save(write_session) is True
+                except Exception as error:
+                    errors.append(f"Save failed: {type(error).__name__}: {error}")
+
+        phase = "Verification"
+        if receipt is not None:
+            if saved and not errors:
+                verified_sha256 = source_sha256(staged_path)
+                with _editor_session(adapter, staged, writable=False, errors=errors) as reopen_session:
+                    reopened_ir = normalize_raw_board(adapter.read_board(reopen_session))
+                    verification = pipeline.run(GateContext(
+                        ir=ir, backend=adapter, project=staged, session=reopen_session, receipt=receipt,
+                        baseline_drc_ids=baseline_ids, saved=True, reopened_from_disk=True,
+                        reopened_ir=reopened_ir, drc_profile=profile,
+                    ))
+            elif not saved:
+                verification = pipeline.run(GateContext(
+                    ir=ir, backend=adapter, project=staged, receipt=receipt,
+                    baseline_drc_ids=baseline_ids, saved=False, drc_profile=profile,
+                ))
+                errors.append("Native save did not return boolean true")
+            if verification is not None:
+                if not verification.passed:
+                    errors.append(f"Verification {verification.status}")
+                missing = _REQUIRED_GATE_IDS.difference(item.gate_id for item in verification.results)
+                if missing:
+                    errors.append(f"Required verification gates missing: {', '.join(sorted(missing))}")
+
+        phase = "Source verification"
+        _check_source(source, initial_sha256)
+        if not errors and plan.write_plan is None:
+            status = "reuse_only" if plan.decisions and not plan.refusals else "refused"
+        elif not errors and verification is not None and verification.passed and verified_sha256 is not None:
+            phase = "Prepare delivery"
+            target = _validate_delivery_target(source, out_project)
+            _create_output_parents(target.parent, created_parents)
+            scratch = Path(tempfile.mkdtemp(prefix=".boardbringup-delivery-", dir=target.parent))
+            payload = scratch / staged_path.name
+            if staged_path.is_dir():
+                shutil.copytree(staged_path, payload, symlinks=True)
+            else:
+                shutil.copy2(staged_path, payload, follow_symlinks=False)
+            payload_sha256 = source_sha256(payload)
+            if payload_sha256 != verified_sha256:
+                raise ValueError("Delivery payload SHA256 differs from the verified project")
+
+            # Cleanup can detect source changes and must run before the commit point.
+            cleanup_staged = cleanup
+            cleanup = None
+            _cleanup_staging(cleanup_staged, errors, warnings)
+            if not errors:
+                phase = "Commit delivery"
+                _check_source(source, initial_sha256)
+                if _validate_delivery_target(source, out_project) != target:
+                    raise ValueError("Output target changed before delivery")
+                if payload.is_dir():
+                    payload.rename(target)
+                else:
+                    payload.replace(target)
+                status = "delivered"
+                output_sha256 = payload_sha256
+                # Publication has committed. A later read failure cannot undo it.
+                try:
+                    output_sha256 = source_sha256(target)
+                    if output_sha256 != payload_sha256:
+                        warnings.append("Output SHA256 changed after delivery")
+                except (OSError, ValueError) as error:
+                    warnings.append(f"Could not recheck delivered output SHA256: {error}")
+    except Exception as error:
+        errors.append(f"{phase} failed: {type(error).__name__}: {error}")
+    finally:
+        if cleanup is not None:
+            _cleanup_staging(cleanup, errors, warnings)
+            if initial_sha256:
+                try:
+                    _check_source(source, initial_sha256)
+                except (OSError, ValueError) as error:
+                    warnings.append(f"Final source verification failed: {error}")
+                    if not errors:
+                        errors.append(str(error))
+        if scratch is not None and target is not None:
+            try:
+                _remove_delivery_scratch(scratch, target.parent)
+            except (OSError, ValueError) as error:
+                warnings.append(f"Delivery scratch cleanup failed: {error}")
+        if status != "delivered":
+            for directory in reversed(created_parents):
+                try:
+                    directory.rmdir()
+                except OSError as error:
+                    warnings.append(f"Output parent cleanup failed for {directory}: {error}")
+
+    if errors:
+        status = "rejected"
+    delivered = status == "delivered"
+    return DftApplyResult(status=status, delivered=delivered, source_sha256=initial_sha256,
+                          output_path=target if delivered else None, output_sha256=output_sha256,
+                          plan=plan, receipt=receipt, verification=verification,
+                          cleanup_warnings=tuple(warnings), errors=tuple(errors))

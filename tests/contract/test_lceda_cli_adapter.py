@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,9 +16,20 @@ from boardbringup.eda.lceda_cli import (
     parse_cli_json,
     source_sha256,
     stage_readonly_copy,
+    stage_writable_copy,
 )
-from boardbringup.eda.ports import DrcProfile, EDABackend, EditorSession, NetRef, StagedProject
-from boardbringup.ir.models import BoardSelector
+from boardbringup.eda.ports import (
+    DrcProfile,
+    EDABackend,
+    EditorSession,
+    NetRef,
+    Readback,
+    SilkscreenWrite,
+    StagedProject,
+    ValidatedWritePlan,
+    WriteReceipt,
+)
+from boardbringup.ir.models import BoardSelector, IrTestPoint, IrTrack
 from boardbringup.ir.normalize import normalize_raw_board
 
 _CLI_MODULE = "boardbringup.eda.lceda_cli.subprocess.run"
@@ -91,6 +103,73 @@ def _native_violation() -> dict[str, object]:
     }
 
 
+def _dual_layer_board_payload() -> dict[str, object]:
+    payload = _board_payload()
+    payload["nets"] = [
+        {"name": "GND", "id": "net-gnd", "pad_ids": ["P1"]},
+        {"name": "VCC", "id": "net-vcc", "pad_ids": ["P2"]},
+    ]
+    payload["pads"] = [
+        {
+            "id": "P1", "number": "1", "net": "GND", "layer": "TopLayer",
+            "x": 100.0, "y": 200.0, "width": 40.0, "height": 40.0,
+            "hole_diameter": 0.0, "pad_type": "TEST",
+        },
+        {
+            "id": "P2", "number": "2", "net": "VCC", "layer": "BottomLayer",
+            "x": 150.0, "y": 220.0, "width": 40.0, "height": 40.0,
+            "hole_diameter": 0.0, "pad_type": "TEST",
+        },
+    ]
+    payload["testpoints"] = [
+        {
+            "id": "TP1", "pad_id": "P1", "net": "GND", "layer": "TopLayer",
+            "x": 100.0, "y": 200.0, "pad_type": "TEST",
+        },
+        {
+            "id": "TP2", "pad_id": "P2", "net": "VCC", "layer": "BottomLayer",
+            "x": 150.0, "y": 220.0, "pad_type": "TEST",
+        },
+    ]
+    return payload
+
+
+def _native_pad(
+    pad_id: str, x: float, y: float, *, net: str = "GND", layer: str = "TopLayer",
+    pad_type: str = "TEST", hole_diameter: float = 0.0,
+) -> dict[str, object]:
+    return {
+        "id": pad_id, "net": net, "layer": layer, "x": x, "y": y,
+        "width": 40.0, "height": 40.0, "hole_diameter": hole_diameter, "pad_type": pad_type,
+    }
+
+
+def _native_testpoint(
+    pad_id: str, x: float, y: float, *, net: str = "GND", layer: str = "TopLayer",
+) -> dict[str, object]:
+    return {
+        "id": f"tp:{pad_id}", "pad_id": pad_id, "net": net, "layer": layer,
+        "x": x, "y": y, "pad_type": "TEST",
+    }
+
+
+def _native_track(
+    track_id: str, start: tuple[float, float], end: tuple[float, float], *,
+    net: str = "GND", layer: str = "TopLayer", width: float = 10.0,
+) -> dict[str, object]:
+    return {
+        "id": track_id, "net": net, "layer": layer,
+        "start": [start[0], start[1]], "end": [end[0], end[1]], "width": width,
+    }
+
+
+def _native_silk(
+    silk_id: str, text: str, x: float, y: float, *, height: float = 40.0,
+    layer: str = "TopSilkscreen",
+) -> dict[str, object]:
+    return {"id": silk_id, "text": text, "layer": layer, "x": x, "y": y, "height": height}
+
+
 class LcedaCliAdapterContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory()
@@ -127,8 +206,13 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         self.assertTrue(capabilities.paginated_ratlines)
         self.assertTrue(capabilities.detailed_drc)
         self.assertTrue(capabilities.export_testpoints)
-        self.assertFalse(capabilities.write_testpoints)
+        self.assertTrue(capabilities.write_testpoints)
+        self.assertTrue(capabilities.write_short_branches)
+        self.assertTrue(capabilities.write_silkscreen)
+        self.assertTrue(capabilities.persistent_readback)
         self.assertFalse(capabilities.via_mask_opening)
+        self.assertFalse(capabilities.bottom_placement)
+        self.assertFalse(capabilities.pour_rebuild)
 
     def test_doctor_parses_the_first_help_line(self) -> None:
         backend = self._backend()
@@ -693,6 +777,389 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
             with self.subTest(label=label), mock.patch(_CLI_MODULE, return_value=_ok(page)):
                 with self.assertRaises(LcedaCliError):
                     backend.ratline_page(session, net, "cursor-2")
+
+    def test_stage_writable_copy_creates_independent_verified_copy(self) -> None:
+        staging = self.root / "staging"
+        staging.mkdir()
+        source = self.root / "Source.eprj3"
+        source.write_bytes(b"synthetic writable project bytes")
+        fingerprint = source_sha256(source)
+        selector = BoardSelector(board_name="SyntheticBoard")
+        staged, cleanup = stage_writable_copy(source, selector, base_dir=staging)
+        try:
+            self.assertEqual(staged.source_path, source.resolve())
+            self.assertNotEqual(staged.source_path, staged.staged_path)
+            self.assertTrue(staged.staged_path.is_file())
+            self.assertEqual(staged.staged_path.read_bytes(), source.read_bytes())
+            self.assertEqual(staged.source_sha256, fingerprint)
+            self.assertEqual(source_sha256(staged.staged_path), fingerprint)
+            self.assertEqual(staged.selector, selector)
+            temporary = staged.staged_path.parent
+            self.assertEqual(temporary.parent, staging.resolve())
+            staged.staged_path.write_bytes(b"modified copy bytes")
+            self.assertEqual(source.read_bytes(), b"synthetic writable project bytes")
+        finally:
+            warnings = cleanup()
+        self.assertEqual(warnings, ())
+        self.assertFalse(temporary.exists())
+        self.assertEqual(source_sha256(source), fingerprint)
+
+    def test_stage_writable_copy_detects_source_tampering_during_cleanup(self) -> None:
+        staging = self.root / "staging"
+        staging.mkdir()
+        source = self.root / "Source.eprj2"
+        source.write_bytes(b"original writable bytes")
+        staged, cleanup = stage_writable_copy(source, base_dir=staging)
+        temporary = staged.staged_path.parent
+        source.write_bytes(b"tampered writable bytes")
+        with self.assertRaises(LcedaCliError):
+            cleanup()
+        self.assertFalse(temporary.exists())
+        self.assertEqual(source.read_bytes(), b"tampered writable bytes")
+        self.assertFalse(staged.staged_path.exists())
+
+    def test_stage_writable_copy_warns_when_staging_removal_keeps_failing(self) -> None:
+        staging = self.root / "staging"
+        staging.mkdir()
+        source = self.root / "Source.eprj3"
+        source.write_bytes(b"locked staging bytes")
+        staged, cleanup = stage_writable_copy(source, base_dir=staging)
+        temporary = staged.staged_path.parent
+        with mock.patch(
+            "boardbringup.eda.lceda_cli.shutil.rmtree",
+            side_effect=OSError("staging handle is still open"),
+        ), mock.patch("boardbringup.eda.lceda_cli.time.sleep") as sleep:
+            warnings = cleanup()
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Writable staging cleanup warning", warnings[0])
+        self.assertIn("remains after 4 attempts", warnings[0])
+        self.assertIn("staging handle is still open", warnings[0])
+        self.assertTrue(temporary.exists())
+        self.assertEqual(source_sha256(source), staged.source_sha256)
+        shutil.rmtree(temporary)
+        self.assertFalse(temporary.exists())
+
+    def _prepared_backend(self) -> tuple[LcedaCliBackend, EditorSession, str]:
+        project = self._project()
+        backend = self._backend()
+        with mock.patch(_CLI_MODULE, side_effect=[
+            _ok({"sessionId": "sess-1"}), _ok(_board_payload()),
+        ]):
+            session = backend.open(project, writable=True)
+            raw = backend.read_board(session)
+        return backend, session, normalize_raw_board(raw).snapshot_id
+
+    def _write_plan(self, snapshot_id: str) -> ValidatedWritePlan:
+        net = NetRef(snapshot_id=snapshot_id, name="GND", id="net-gnd")
+        point = IrTestPoint(
+            id="tp:PAD-9", pad_id="PAD-9", net="GND", layer="TopLayer",
+            x=300.0, y=250.0, pad_type="TEST",
+        )
+        track = IrTrack(
+            id="TRK-9", net="GND", layer="TopLayer",
+            start=(300.0, 250.0), end=(300.0, 315.0), width=10.0,
+        )
+        silk = SilkscreenWrite(
+            id="SILK-9", text="TP1", layer="TopSilkscreen", x=300.0, y=180.0, height=40.0,
+        )
+        return ValidatedWritePlan(
+            plan_id="plan-1", snapshot_id=snapshot_id, nets=(net,), testpoints=(point,),
+            tracks=(track,), silkscreen=(silk,), evidence_ids=(f"{snapshot_id}:tracks:T1",),
+        )
+
+    def test_apply_rejects_a_read_only_session_without_invoking_the_cli(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project, writable=False)
+        plan = ValidatedWritePlan(
+            plan_id="plan-readonly", snapshot_id="stale-snapshot", evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "read-only"):
+                backend.apply(session, plan)
+        run.assert_not_called()
+
+    def test_apply_rejects_missing_or_mismatched_snapshots_and_bad_plans(self) -> None:
+        backend, session, snapshot_id = self._prepared_backend()
+        point = IrTestPoint(
+            id="tp:PAD-9", pad_id="PAD-9", net="GND", layer="TopLayer",
+            x=300.0, y=250.0, pad_type="TEST",
+        )
+        unknown_session = EditorSession(
+            session_id="sess-missing", project=session.project, writable=True, pcb_uuid="pcb-alpha",
+        )
+        missing_snapshot = ValidatedWritePlan(
+            plan_id="plan-missing", snapshot_id=snapshot_id, testpoints=(point,),
+            evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "not bound"):
+                backend.apply(unknown_session, missing_snapshot)
+        run.assert_not_called()
+
+        stale_plan = ValidatedWritePlan(
+            plan_id="plan-stale", snapshot_id="stale-snapshot", testpoints=(point,),
+            evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "not bound"):
+                backend.apply(session, stale_plan)
+        run.assert_not_called()
+
+        empty_plan = ValidatedWritePlan(
+            plan_id="plan-empty", snapshot_id=snapshot_id, evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "at least one primitive"):
+                backend.apply(session, empty_plan)
+        run.assert_not_called()
+
+        unknown_net_plan = ValidatedWritePlan(
+            plan_id="plan-unknown-net", snapshot_id=snapshot_id,
+            nets=(NetRef(snapshot_id=snapshot_id, name="VCC"),),
+            testpoints=(point,), evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "network reference does not exist"):
+                backend.apply(session, unknown_net_plan)
+        run.assert_not_called()
+
+        unknown_primitive_plan = ValidatedWritePlan(
+            plan_id="plan-unknown-primitive", snapshot_id=snapshot_id,
+            testpoints=(point.model_copy(update={"net": "VCC"}),),
+            evidence_ids=("evidence",),
+        )
+        with mock.patch(_CLI_MODULE) as run:
+            with self.assertRaisesRegex(LcedaCliError, "target network does not exist"):
+                backend.apply(session, unknown_primitive_plan)
+        run.assert_not_called()
+
+    def test_apply_writes_the_validated_plan_and_returns_a_receipt(self) -> None:
+        backend, session, snapshot_id = self._prepared_backend()
+        plan = self._write_plan(snapshot_id)
+        native = {
+            "created_ids": ["PAD-9", "TRK-9", "SILK-9"],
+            "testpoints": [_native_testpoint("PAD-9", 300.05, 250.0)],
+            "tracks": [_native_track("TRK-9", (300.0, 250.0), (300.0, 315.04), width=10.06)],
+            "silkscreen": [_native_silk("SILK-9", "TP1", 300.0, 180.06, height=40.05)],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(native)) as run:
+            receipt = backend.apply(session, plan)
+
+        self.assertIsInstance(receipt, WriteReceipt)
+        self.assertEqual(receipt.plan_id, "plan-1")
+        self.assertEqual(receipt.snapshot_id, snapshot_id)
+        self.assertEqual(receipt.created_ids, ("PAD-9", "TRK-9", "SILK-9"))
+        self.assertEqual(receipt.evidence_ids, plan.evidence_ids)
+        self.assertEqual(len(receipt.testpoints), 1)
+        self.assertEqual(receipt.testpoints[0].pad_type, "TEST")
+        self.assertAlmostEqual(receipt.testpoints[0].x, 300.05, places=4)
+        self.assertEqual(len(receipt.tracks), 1)
+        self.assertAlmostEqual(receipt.tracks[0].width, 10.06, places=4)
+        self.assertEqual(len(receipt.silkscreen), 1)
+        self.assertAlmostEqual(receipt.silkscreen[0].height, 40.05, places=4)
+
+        invoke_argv = run.call_args.args[0]
+        self.assertEqual(invoke_argv[1], "invoke")
+        payload = json.loads(invoke_argv[9])
+        self.assertEqual(payload["operation"], "apply_write_plan")
+        self.assertEqual(payload["plan"]["plan_id"], "plan-1")
+        self.assertEqual(len(payload["plan"]["testpoints"]), 1)
+        self.assertEqual(len(payload["plan"]["tracks"]), 1)
+        self.assertEqual(len(payload["plan"]["silkscreen"]), 1)
+
+    def test_apply_fails_closed_when_native_results_drift_beyond_tolerance(self) -> None:
+        backend, session, snapshot_id = self._prepared_backend()
+        plan = self._write_plan(snapshot_id)
+        native = {
+            "created_ids": ["PAD-9", "TRK-9", "SILK-9"],
+            "testpoints": [_native_testpoint("PAD-9", 300.5, 250.0)],
+            "tracks": [_native_track("TRK-9", (300.0, 250.0), (300.0, 315.04), width=10.06)],
+            "silkscreen": [_native_silk("SILK-9", "TP1", 300.0, 180.06, height=40.05)],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(native)):
+            with self.assertRaisesRegex(LcedaCliError, "does not match the plan"):
+                backend.apply(session, plan)
+
+        mismatched_counts = {
+            "created_ids": ["PAD-9"],
+            "testpoints": [_native_testpoint("PAD-9", 300.0, 250.0)],
+            "tracks": [], "silkscreen": [],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(mismatched_counts)):
+            with self.assertRaisesRegex(LcedaCliError, "counts do not match"):
+                backend.apply(session, plan)
+
+    def _receipt(self, snapshot_id: str = "snap-1") -> WriteReceipt:
+        point = IrTestPoint(
+            id="tp:PAD-9", pad_id="PAD-9", net="GND", layer="TopLayer",
+            x=300.0, y=250.0, pad_type="TEST",
+        )
+        track = IrTrack(
+            id="TRK-9", net="GND", layer="TopLayer",
+            start=(300.0, 250.0), end=(300.0, 315.0), width=10.0,
+        )
+        silk = SilkscreenWrite(
+            id="SILK-9", text="TP1", layer="TopSilkscreen", x=300.0, y=180.0, height=40.0,
+        )
+        return WriteReceipt(
+            plan_id="plan-1", snapshot_id=snapshot_id,
+            created_ids=("PAD-9", "TRK-9", "SILK-9"), testpoints=(point,),
+            tracks=(track,), silkscreen=(silk,), evidence_ids=("evidence",),
+        )
+
+    def _readback_payload(self) -> dict[str, object]:
+        return {
+            "pads": [_native_pad("PAD-9", 300.02, 250.0)],
+            "testpoints": [_native_testpoint("PAD-9", 300.0, 250.0)],
+            "tracks": [_native_track("TRK-9", (300.0, 250.0), (300.0, 315.0))],
+            "silkscreen": [_native_silk("SILK-9", "TP1", 300.0, 180.0)],
+            "missing_ids": [], "errors": [], "complete": True,
+        }
+
+    def test_readback_verifies_persistent_receipt_primitives(self) -> None:
+        backend = self._backend()
+        session = self._session(self._project())
+        receipt = self._receipt()
+        with mock.patch(_CLI_MODULE, return_value=_ok(self._readback_payload())) as run:
+            result = backend.readback(session, receipt)
+
+        self.assertIsInstance(result, Readback)
+        self.assertTrue(result.complete)
+        self.assertEqual(result.snapshot_id, "snap-1")
+        self.assertEqual(result.errors, ())
+        self.assertEqual(result.missing_ids, ())
+        self.assertEqual(len(result.pads), 1)
+        self.assertEqual(result.pads[0].pad_type, "TEST")
+        self.assertEqual(result.pads[0].hole_diameter, 0.0)
+        self.assertEqual(result.pads[0].net, "GND")
+        self.assertEqual(result.pads[0].layer, "TopLayer")
+        self.assertAlmostEqual(result.pads[0].x, 300.02, places=4)
+        self.assertEqual(len(result.testpoints), 1)
+        self.assertEqual(result.testpoints[0].id, "tp:PAD-9")
+        self.assertEqual(result.testpoints[0].layer, "TopLayer")
+        self.assertEqual(len(result.tracks), 1)
+        self.assertEqual(len(result.silkscreen), 1)
+
+        invoke_argv = run.call_args.args[0]
+        payload = json.loads(invoke_argv[9])
+        self.assertEqual(payload["operation"], "readback_receipt")
+        self.assertEqual(payload["receipt"]["plan_id"], "plan-1")
+
+    def test_readback_marks_incomplete_missing_mistyped_or_drifted_primitives(self) -> None:
+        backend = self._backend()
+        session = self._session(self._project())
+        receipt = self._receipt()
+        base = self._readback_payload()
+
+        missing_payload = dict(base)
+        missing_payload["pads"] = []
+        missing_payload["testpoints"] = []
+        missing_payload["missing_ids"] = ["PAD-9"]
+        with mock.patch(_CLI_MODULE, return_value=_ok(missing_payload)):
+            missing = backend.readback(session, receipt)
+        self.assertFalse(missing.complete)
+        self.assertIn("PAD-9", missing.missing_ids)
+        self.assertEqual(len(missing.tracks), 1)
+        self.assertEqual(len(missing.silkscreen), 1)
+
+        mistyped_payload = dict(base)
+        mistyped_payload["pads"] = [
+            _native_pad("PAD-9", 300.0, 250.0, pad_type="SMD", hole_diameter=12.0),
+        ]
+        with mock.patch(_CLI_MODULE, return_value=_ok(mistyped_payload)):
+            mistyped = backend.readback(session, receipt)
+        self.assertFalse(mistyped.complete)
+        self.assertTrue(mistyped.errors)
+        self.assertIn("does not match the receipt", mistyped.errors[0])
+
+        drifted_payload = dict(base)
+        drifted_payload["pads"] = [_native_pad("PAD-9", 300.6, 250.0)]
+        drifted_payload["testpoints"] = [_native_testpoint("PAD-9", 300.6, 250.0)]
+        with mock.patch(_CLI_MODULE, return_value=_ok(drifted_payload)):
+            drifted = backend.readback(session, receipt)
+        self.assertFalse(drifted.complete)
+        self.assertTrue(any("does not match the receipt" in error for error in drifted.errors))
+
+        incomplete_payload = dict(base)
+        incomplete_payload["complete"] = False
+        with mock.patch(_CLI_MODULE, return_value=_ok(incomplete_payload)):
+            incomplete = backend.readback(session, receipt)
+        self.assertFalse(incomplete.complete)
+        self.assertTrue(any("explicitly incomplete" in error for error in incomplete.errors))
+
+        with mock.patch(_CLI_MODULE, return_value=_fail("readback failed")):
+            failed = backend.readback(session, receipt)
+        self.assertFalse(failed.complete)
+        self.assertEqual(failed.testpoints, ())
+        self.assertEqual(set(failed.missing_ids), {"PAD-9", "TRK-9", "SILK-9"})
+        self.assertTrue(failed.errors)
+
+    def test_export_testpoints_binds_canvas_positions_and_layer_aliases(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        csv_text = (
+            "TestPoint,Net,PadId,X,Y,Layer\n"
+            "TP1,GND,P1,500.14,600.10,Top Layer\n"
+            "TP2,VCC,P2,899.90,1000.00,Bottom Layer\n"
+        )
+        with mock.patch(_CLI_MODULE, side_effect=[
+            _ok(_dual_layer_board_payload()),
+            _ok({
+                "csv": csv_text,
+                "pad_canvas_positions": {"P1": [500.0, 600.0], "P2": [900.0, 1000.0]},
+            }),
+        ]) as run:
+            backend.read_board(session)
+            report = backend.export_testpoints(session)
+
+        self.assertTrue(report.complete)
+        self.assertEqual(report.errors, ())
+        self.assertEqual([entry.pad_id for entry in report.entries], ["P1", "P2"])
+        entries = {entry.pad_id: entry for entry in report.entries}
+        self.assertEqual(entries["P1"].net, "GND")
+        self.assertEqual(entries["P1"].layer, "TopLayer")
+        self.assertEqual(entries["P1"].name, "TP1")
+        self.assertAlmostEqual(entries["P1"].x, 500.14, places=4)
+        self.assertAlmostEqual(entries["P1"].y, 600.10, places=4)
+        self.assertEqual(entries["P2"].net, "VCC")
+        self.assertEqual(entries["P2"].layer, "BottomLayer")
+        self.assertAlmostEqual(entries["P2"].x, 899.90, places=4)
+        self.assertAlmostEqual(entries["P2"].y, 1000.0, places=4)
+        self.assertEqual(json.loads(run.call_args.args[0][9])["operation"], "export_testpoints")
+
+    def test_export_testpoints_stays_compatible_without_canvas_positions(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        with mock.patch(_CLI_MODULE, side_effect=[_ok(_dual_layer_board_payload())]):
+            backend.read_board(session)
+
+        snapshot_csv = (
+            "TestPoint,Net,PadId,X,Y,Layer\n"
+            "TP1,GND,P1,100.0,200.0,Top Layer\n"
+            "TP2,VCC,P2,150.0,220.0,Bottom Layer\n"
+        )
+        with mock.patch(_CLI_MODULE, return_value=_ok({"csv": snapshot_csv})):
+            report = backend.export_testpoints(session)
+        self.assertTrue(report.complete)
+        self.assertEqual(report.errors, ())
+        entries = {entry.pad_id: entry for entry in report.entries}
+        self.assertEqual((entries["P1"].x, entries["P1"].y), (100.0, 200.0))
+        self.assertEqual((entries["P2"].x, entries["P2"].y), (150.0, 220.0))
+
+        canvas_only_csv = (
+            "TestPoint,Net,PadId,X,Y,Layer\n"
+            "TP1,GND,P1,500.0,600.0,Top Layer\n"
+            "TP2,VCC,P2,900.0,1000.0,Bottom Layer\n"
+        )
+        with mock.patch(_CLI_MODULE, return_value=_ok({"csv": canvas_only_csv})):
+            unbound = backend.export_testpoints(session)
+        self.assertFalse(unbound.complete)
+        self.assertEqual(unbound.entries, ())
+        self.assertTrue(any("uniquely bound" in error for error in unbound.errors))
 
 
 if __name__ == "__main__":
