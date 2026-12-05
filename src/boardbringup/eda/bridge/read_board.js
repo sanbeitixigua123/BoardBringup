@@ -263,7 +263,7 @@ return (async () => {
     };
     const silkscreenRecord = string => {
         const id = identity(string);
-        return {id, text: requiredText(string.getState_Content(), `${id} text`),
+        return {id, text: requiredText(string.getState_Text(), `${id} text`),
             layer: canonicalLayer(string.getState_Layer()),
             x: number(string.getState_X(), `${id} x`), y: number(string.getState_Y(), `${id} y`),
             height: positive(string.getState_FontSize(), `${id} height`)};
