@@ -67,6 +67,30 @@ def _board_payload() -> dict[str, object]:
     }
 
 
+def _placed_board_payload(pad_id: str, x: float, y: float) -> dict[str, object]:
+    payload = _board_payload()
+    payload["pads"] = [{
+        "id": pad_id, "number": "1", "net": "GND", "layer": "TopLayer",
+        "x": x, "y": y, "width": 10.0, "height": 10.0, "pad_type": "TEST",
+    }]
+    payload["testpoints"] = [{
+        "id": f"TP-{pad_id}", "pad_id": pad_id, "net": "GND", "layer": "TopLayer",
+        "x": x, "y": y, "pad_type": "TEST",
+    }]
+    return payload
+
+
+def _native_violation() -> dict[str, object]:
+    return {
+        "ruleName": "Clearance",
+        "errorType": "track_pad",
+        "layerIds": [1],
+        "obj1": "p1",
+        "obj2": "p2",
+        "position": {"x": 10, "y": 20},
+    }
+
+
 class LcedaCliAdapterContractTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory()
@@ -418,6 +442,72 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         self.assertEqual(invoke_payload["operation"], "detailed_drc")
         self.assertEqual(invoke_payload["profile"], {"ruleIds": ["r1"]})
 
+    def test_detailed_drc_translates_native_passed_state(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        native_passed = {
+            "state": "passed", "failedItems": 0, "totalCount": 0, "violations": [],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(native_passed)) as run:
+            report = backend.detailed_drc(session, DrcProfile())
+        self.assertEqual(report.status, "COMPLETE")
+        self.assertTrue(report.complete)
+        self.assertEqual(report.violations, ())
+        self.assertEqual(report.errors, ())
+        invoke_payload = json.loads(run.call_args.args[0][9])
+        self.assertEqual(invoke_payload["operation"], "detailed_drc")
+        self.assertEqual(invoke_payload["profile"], {})
+
+    def test_detailed_drc_translates_native_violations(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        native_failed = {
+            "state": "failed", "failedItems": 0, "totalCount": 1,
+            "violations": [_native_violation()],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(native_failed)):
+            report = backend.detailed_drc(session, DrcProfile())
+        self.assertEqual(report.status, "COMPLETE")
+        self.assertTrue(report.complete)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(len(report.violations), 1)
+        violation = report.violations[0]
+        self.assertEqual(violation.rule_id, "Clearance")
+        self.assertEqual(violation.object_ids, ("p1", "p2"))
+        self.assertEqual(violation.severity, "error")
+        self.assertTrue(violation.id.startswith("native-drc:"))
+        self.assertIn("track_pad", violation.message)
+
+    def test_detailed_drc_native_results_fail_closed(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        fail_closed_cases = {
+            "incomplete_state": {
+                "state": "incomplete", "failedItems": 0, "totalCount": 0, "violations": [],
+            },
+            "failed_items": {
+                "state": "failed", "failedItems": 1, "totalCount": 1,
+                "violations": [_native_violation()],
+            },
+            "count_mismatch": {
+                "state": "failed", "failedItems": 0, "totalCount": 2,
+                "violations": [_native_violation()],
+            },
+            "passed_with_violations": {
+                "state": "passed", "failedItems": 0, "totalCount": 1,
+                "violations": [_native_violation()],
+            },
+        }
+        for label, value in fail_closed_cases.items():
+            with self.subTest(label=label), mock.patch(_CLI_MODULE, return_value=_ok(value)):
+                report = backend.detailed_drc(session, DrcProfile())
+            self.assertFalse(report.complete)
+            self.assertEqual(report.status, "INCOMPLETE_RESULT")
+            self.assertTrue(report.errors)
+
     def test_export_testpoints_parses_csv_and_binds_the_snapshot(self) -> None:
         project = self._project()
         backend = self._backend()
@@ -443,33 +533,102 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         export_payload = json.loads(run.call_args.args[0][9])
         self.assertEqual(export_payload["operation"], "export_testpoints")
 
+    def test_export_testpoints_parses_native_center_xy_and_units(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        native_cases = {
+            "center_mil": (
+                _placed_board_payload("P9", -1095.0, 2000.0),
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,-1095 mil,2000 mil,TopLayer,10 mil\n",
+                "P9", (-1095.0, 2000.0),
+            ),
+            "center_mm": (
+                _placed_board_payload("P7", 1000.0, 100.0),
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,25.4 mm,2.54 mm,1,10 mil\n",
+                "P7", (1000.0, 100.0),
+            ),
+        }
+        for label, (payload, csv_text, pad_id, expected) in native_cases.items():
+            with self.subTest(label=label), mock.patch(
+                _CLI_MODULE, side_effect=[_ok(payload), _ok({"csv": csv_text})],
+            ):
+                backend.read_board(session)
+                report = backend.export_testpoints(session)
+            self.assertTrue(report.complete)
+            self.assertEqual(report.errors, ())
+            self.assertEqual(len(report.entries), 1)
+            entry = report.entries[0]
+            self.assertEqual(entry.pad_id, pad_id)
+            self.assertEqual(entry.net, "GND")
+            self.assertEqual(entry.layer, "TopLayer")
+            self.assertAlmostEqual(entry.x, expected[0], places=4)
+            self.assertAlmostEqual(entry.y, expected[1], places=4)
+
     def test_export_testpoints_fails_closed_for_unknown_columns_or_rows(self) -> None:
         project = self._project()
         backend = self._backend()
         session = self._session(project)
-        center_columns = (
-            "Number,Net,Center X,Center Y,Layer,Hole Size\n"
-            "1,GND,100,200,TopLayer,10\n"
-        )
-        with mock.patch(_CLI_MODULE, side_effect=[
-            _ok(_board_payload()), _ok({"csv": center_columns}),
-        ]):
+        with mock.patch(_CLI_MODULE, return_value=_ok(_board_payload())):
             backend.read_board(session)
-            report = backend.export_testpoints(session)
-        self.assertFalse(report.complete)
-        self.assertEqual(report.entries, ())
-        self.assertTrue(any(
-            "Unsupported testpoint CSV header" in error for error in report.errors
-        ))
 
-        unmatched = "Number,Net,X,Y,Layer,Hole Size\n1,GND,999,999,TopLayer,10\n"
-        with mock.patch(_CLI_MODULE, return_value=_ok({"csv": unmatched})):
-            unmatched_report = backend.export_testpoints(session)
-        self.assertFalse(unmatched_report.complete)
-        self.assertEqual(unmatched_report.entries, ())
-        self.assertTrue(any(
-            "uniquely bound" in error for error in unmatched_report.errors
-        ))
+        header_cases = {
+            "unknown_columns": (
+                "Number,Net,UnknownX,UnknownY,Layer,Hole Size\n"
+                "1,GND,100,200,TopLayer,10\n",
+                "Unsupported testpoint CSV header",
+            ),
+            "missing_layer": (
+                "Number,Net,X,Y,Hole Size\n1,GND,100,200,10\n",
+                "Unsupported testpoint CSV header",
+            ),
+            "ambiguous_x_columns": (
+                "Number,Net,X,Center X,Y,Layer\n"
+                "1,GND,100,200,200,TopLayer\n",
+                "duplicate/ambiguous column headers",
+            ),
+        }
+        for label, (csv_text, expected) in header_cases.items():
+            with self.subTest(label=label), mock.patch(
+                _CLI_MODULE, return_value=_ok({"csv": csv_text}),
+            ):
+                report = backend.export_testpoints(session)
+            self.assertFalse(report.complete)
+            self.assertEqual(report.entries, ())
+            self.assertTrue(any(expected in error for error in report.errors))
+
+        row_cases = {
+            "unparseable_coordinate": (
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,abc,200 mil,TopLayer,10\n",
+                "Invalid testpoint coordinate",
+            ),
+            "non_finite_coordinate": (
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,1e999 mil,200 mil,TopLayer,10\n",
+                "Non-finite testpoint coordinate",
+            ),
+            "malformed_row": (
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,100 mil\n",
+                "Malformed testpoint CSV row",
+            ),
+            "unbound_coordinate": (
+                "Number,Net,Center X,Center Y,Layer,Hole Size\n"
+                "1,GND,999 mil,999 mil,TopLayer,10\n",
+                "uniquely bound",
+            ),
+        }
+        for label, (csv_text, expected) in row_cases.items():
+            with self.subTest(label=label), mock.patch(
+                _CLI_MODULE, return_value=_ok({"csv": csv_text}),
+            ):
+                report = backend.export_testpoints(session)
+            self.assertFalse(report.complete)
+            self.assertEqual(report.entries, ())
+            self.assertTrue(any(expected in error for error in report.errors))
 
     def test_ratline_page_enforces_snapshot_binding_and_cursor_rules(self) -> None:
         project = self._project()

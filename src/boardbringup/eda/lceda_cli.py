@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -92,6 +93,83 @@ def _object(value: object, label: str) -> dict[str, JsonValue]:
     if not isinstance(converted, dict):
         raise LcedaCliError(f"{label} must be a JSON object")
     return converted
+
+
+def _native_drc_report(value: dict[str, JsonValue]) -> DrcReport:
+    """Validate native checkDetailed counters before accepting its violations."""
+
+    state = value.get("state")
+    failed_items = value.get("failedItems")
+    total = value.get("totalCount")
+    records = value.get("violations")
+    problems: list[str] = []
+    if state not in ("passed", "failed"):
+        problems.append(f"Native DRC state is not complete: {state!r}")
+    if type(failed_items) is not int or failed_items != 0:
+        problems.append(f"Native DRC failedItems must be integer zero: {failed_items!r}")
+    if type(total) is not int or total < 0:
+        problems.append(f"Native DRC totalCount must be a nonnegative integer: {total!r}")
+    if not isinstance(records, list) or len(records) != total:
+        problems.append("Native DRC violations are missing or do not match totalCount")
+    if state == "passed" and isinstance(records, list) and records:
+        problems.append("Native DRC passed state conflicts with nonempty violations")
+    if value.get("complete") is False or value.get("code") == "INCOMPLETE_RESULT":
+        problems.append("Native DRC explicitly marked the result incomplete")
+    if problems:
+        return DrcReport(status="INCOMPLETE_RESULT", errors=tuple(problems))
+    if not isinstance(records, list):
+        raise LcedaCliError("INCOMPLETE_RESULT: native DRC violations must be a list")
+
+    violations: list[DrcViolation] = []
+    occurrences: dict[str, int] = {}
+    for item in records:
+        record = _object(item, "INCOMPLETE_RESULT: native DRC violation")
+        rule = record.get("ruleName") or record.get("errorType")
+        if not isinstance(rule, str) or not rule.strip():
+            raise LcedaCliError("INCOMPLETE_RESULT: native DRC violation has no ruleName/errorType")
+        object_ids: list[str] = []
+        for key in ("obj1", "obj2"):
+            object_id = record.get(key)
+            if object_id is None or object_id == "":
+                continue
+            if isinstance(object_id, bool) or not isinstance(object_id, (str, int)):
+                raise LcedaCliError(f"INCOMPLETE_RESULT: native DRC {key} has an invalid identity")
+            if str(object_id).strip():
+                object_ids.append(str(object_id))
+        encoded = json.dumps(record, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False, allow_nan=False)
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        occurrence = occurrences.get(digest, 0)
+        occurrences[digest] = occurrence + 1
+        message = record.get("message")
+        severity = record.get("severity")
+        violations.append(DrcViolation(
+            id=f"native-drc:{digest}:{occurrence}", rule_id=rule,
+            message=message if isinstance(message, str) and message else encoded,
+            object_ids=tuple(object_ids),
+            severity="warning" if isinstance(severity, str) and severity.lower() == "warning" else "error",
+        ))
+    return DrcReport.model_validate({
+        "status": "COMPLETE", "violations": violations,
+        "checked_rule_ids": value.get("checked_rule_ids", value.get("checkedRuleIds", [])),
+        "errors": value.get("errors", []),
+    })
+
+
+def _csv_coordinate_mil(value: str) -> float:
+    """Read finite CSV coordinates, converting optional mm/inch suffixes to mil."""
+
+    match = re.fullmatch(
+        r"\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mil|mm|inch)?\s*",
+        value, flags=re.IGNORECASE,
+    )
+    if match is None:
+        raise LcedaCliError(f"Invalid testpoint coordinate: {value!r}")
+    unit = (match.group(2) or "mil").lower()
+    coordinate = float(match.group(1)) * {"mil": 1.0, "mm": 1000.0 / 25.4, "inch": 1000.0}[unit]
+    if not math.isfinite(coordinate):
+        raise LcedaCliError(f"Non-finite testpoint coordinate: {value!r}")
+    return coordinate
 
 
 def parse_cli_json(output: str) -> dict[str, JsonValue]:
@@ -366,6 +444,14 @@ class LcedaCliBackend:
             value = _object(self._invoke(session, "detailed_drc", {
                 "profile": {"ruleIds": list(profile.rule_ids)} if profile.rule_ids else {},
             }), "detailed DRC result")
+            if "state" in value or "status" not in value:
+                report = _native_drc_report(value)
+                missing = sorted(set(profile.rule_ids).difference(report.checked_rule_ids))
+                if report.status == "COMPLETE" and missing:
+                    return DrcReport(status="INCOMPLETE_RESULT", violations=report.violations,
+                                     checked_rule_ids=report.checked_rule_ids,
+                                     errors=(*report.errors, f"Requested DRC rules were not checked: {missing}"))
+                return report
             status = value.get("status")
             if value.get("complete") is False or value.get("code") == "INCOMPLETE_RESULT":
                 status = "INCOMPLETE_RESULT"
@@ -408,7 +494,8 @@ class LcedaCliBackend:
             if not reader.fieldnames:
                 raise LcedaCliError("Testpoint export has no CSV header")
             aliases = {"padid": "pad_id", "primitiveid": "pad_id", "netname": "net",
-                       "network": "net", "side": "layer", "designator": "name", "testpoint": "name"}
+                       "network": "net", "side": "layer", "designator": "name", "testpoint": "name",
+                       "number": "name", "centerx": "x", "centery": "y"}
             headers = {header: aliases.get(header.strip().lower().replace("_", "").replace(" ", ""),
                                           header.strip().lower()) for header in reader.fieldnames}
             normalized_headers = set(headers.values())
@@ -429,7 +516,7 @@ class LcedaCliBackend:
                     record[headers[header]] = item.strip()
                 layer = {"1": "TopLayer", "2": "BottomLayer", "Top": "TopLayer",
                          "Bottom": "BottomLayer"}.get(record["layer"], record["layer"])
-                x, y = float(record["x"]), float(record["y"])
+                x, y = _csv_coordinate_mil(record["x"]), _csv_coordinate_mil(record["y"])
                 pad_id = record.get("pad_id")
                 matches = [pad for pad in snapshot.pads if pad.pad_type == "TEST" and
                            pad.net == record["net"] and pad.layer == layer and
