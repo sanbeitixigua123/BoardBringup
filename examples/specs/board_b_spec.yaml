@@ -1,0 +1,29 @@
+schema_version: "1.0"
+board_name: "BoardB_L4"
+ground_nets:
+  - "GND"
+stages:
+  - stage_id: "power_input"
+    label: "输入供电（5V）"
+    order: 0
+    net_names:
+      - "VIN_5V"
+      - "GND"
+  - stage_id: "regulators"
+    label: "稳压输出（3V3）"
+    order: 1
+    net_names:
+      - "VOUT_3V3"
+rails:
+  - net_name: "VIN_5V"
+    nominal_voltage_v: 5.0
+    tolerance_pct: 5.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "power_input"
+    role: "input"
+  - net_name: "VOUT_3V3"
+    nominal_voltage_v: 3.3
+    tolerance_pct: 5.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "regulators"
+    role: "output"

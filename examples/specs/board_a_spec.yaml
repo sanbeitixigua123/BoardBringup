@@ -1,0 +1,50 @@
+schema_version: "1.0"
+board_name: "BoardA_L3"
+ground_nets:
+  - "GND"
+stages:
+  - stage_id: "power_input"
+    label: "输入供电（5V）"
+    order: 0
+    net_names:
+      - "VIN_5V"
+      - "GND"
+    safety_note: "先断电测 VIN_5V 对地阻值 >= 50 ohm，确认无短路后上电测 5.0V"
+  - stage_id: "regulators"
+    label: "稳压输出（3V3_LDO）"
+    order: 1
+    net_names:
+      - "3V3_LDO"
+    safety_note: "断电测 3V3_LDO 对地阻值 >= 50 ohm 后再上电验证 3.3V"
+  - stage_id: "control_feedback"
+    label: "使能与反馈（EN_LDO / FB_DIV）"
+    order: 2
+    net_names:
+      - "EN_LDO"
+      - "FB_DIV"
+    safety_note: "检查 EN_LDO 使能与 FB_DIV 反馈分压窗口"
+rails:
+  - net_name: "VIN_5V"
+    nominal_voltage_v: 5.0
+    tolerance_pct: 5.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "power_input"
+    role: "input"
+  - net_name: "3V3_LDO"
+    nominal_voltage_v: 3.3
+    tolerance_pct: 5.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "regulators"
+    role: "output"
+  - net_name: "EN_LDO"
+    nominal_voltage_v: 3.3
+    tolerance_pct: 10.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "control_feedback"
+    role: "enable"
+  - net_name: "FB_DIV"
+    nominal_voltage_v: 0.8
+    tolerance_pct: 5.0
+    min_gnd_resistance_ohm: 50.0
+    stage_id: "control_feedback"
+    role: "feedback"
