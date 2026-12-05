@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from boardbringup.diagnosis.engine import BringupState, diagnose_board
 from boardbringup.diagnosis.ports import Observation
 from boardbringup.diagnosis.soldering import build_soldering_plan
-from boardbringup.diagnosis.spec import BringupSpec, ComponentSpec, RailSpec, StageSpec
+from boardbringup.diagnosis.spec import (
+    BringupSpec,
+    ComponentSpec,
+    RailSpec,
+    StageSpec,
+    load_observations,
+)
 from boardbringup.diagnosis.templates import default_rule_provider_registry
 from boardbringup.ir.models import (
     CircuitIR,
@@ -313,6 +321,37 @@ class PowerSafetyGateTest(unittest.TestCase):
         self.assertEqual(missing, set())
 
 
+class ObservationBindingTest(unittest.TestCase):
+    def test_file_level_snapshot_mismatch_rejects_rows_without_snapshot_id(self) -> None:
+        ir = _synthetic_ir()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "observations.yaml"
+            path.write_text(
+                "snapshot_id: snapshot-foreign\n"
+                "observations:\n"
+                "  - observation_id: obs-foreign\n"
+                "    option_id: option:test\n"
+                "    kind: voltage\n"
+                "    value: 3.3\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                load_observations(path, expected_snapshot_id=ir.snapshot_id)
+
+    def test_diagnose_rejects_observations_bound_to_unknown_snapshot_objects(self) -> None:
+        ir = _synthetic_ir()
+        spec = _bringup_spec()
+        template = _passing_observations(ir, spec)[0]
+        cases = {
+            "component": template.model_copy(update={"component_ids": ("U_MISSING",)}),
+            "net": template.model_copy(update={"net_names": ("NET_MISSING",)}),
+            "evidence": template.model_copy(update={"evidence_ids": ("evidence-missing",)}),
+        }
+        for label, observation in cases.items():
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                diagnose_board(ir, spec=spec, observations=(observation,))
+
+
 class FaultConvergenceTest(unittest.TestCase):
     def test_ldo_output_fault_outranks_ruled_out_input_domain(self) -> None:
         ir = _synthetic_ir()
@@ -385,6 +424,21 @@ class PhasedSolderingTest(unittest.TestCase):
         self.assertFalse(any("LOAD_5V" in rule.net_names for rule in state.rules))
         self.assertFalse(any("U3" in option.component_ids for option in state.options))
         self.assertFalse(any("LOAD_5V" in option.net_names for option in state.options))
+
+    def test_skipping_prerequisite_stage_keeps_gate_locked_even_when_checks_pass(self) -> None:
+        ir = _synthetic_ir()
+        spec = _bringup_spec()
+
+        state = diagnose_board(
+            ir, spec=spec, observations=_passing_observations(ir, spec),
+            completed_stages=("regulators",),
+        )
+
+        self.assertFalse(state.power_safe_to_energize)
+        self.assertIn("Complete prerequisite soldering stages", state.safety_gate_reason)
+        self.assertTrue(any("power_input" in warning for warning in state.warnings))
+        self.assertTrue(state.rules)
+        self.assertTrue(all(domain.status == "ruled_out" for domain in state.fault_domains))
 
 
 class GroundedLLMTest(unittest.TestCase):

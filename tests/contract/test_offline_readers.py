@@ -404,6 +404,65 @@ class Eprj3ExampleProjectContractTest(unittest.TestCase):
             normalize_raw_board(by_manifest).snapshot_id,
         )
 
+    def test_example_project_exposes_expected_nets_pads_and_tracks(self) -> None:
+        raw = read_project(self.manifest, self.selector)
+
+        self.assertEqual(
+            {net.name for net in raw.nets},
+            {"VIN_5V", "3V3_LDO", "GND", "EN_LDO", "FB_DIV"},
+        )
+        self.assertEqual(len(raw.pads), 10)
+        self.assertEqual(len(raw.tracks), 5)
+
+
+def _build_dual_manifest_project(root: Path) -> Path:
+    """Create one project directory carrying two independent ``.eprj3`` manifests."""
+
+    project = root / "DualManifest"
+    pcb_dir = project / "pcb"
+    pcb_dir.mkdir(parents=True)
+    for stem, uuid, title in (
+        ("Board", "pcb-board", "BoardTitle"),
+        ("Backup", "pcb-backup", "BackupTitle"),
+    ):
+        (pcb_dir / f"{stem}.epcb2").write_text(
+            "\n".join(_PCB_LINES) + "\n", encoding="utf-8",
+        )
+        manifest = {
+            "name": stem,
+            "format": "folder",
+            "unit": "mil",
+            "profile": {
+                "pcbs": {
+                    uuid: {
+                        "uuid": uuid,
+                        "title": title,
+                        "path": f"pcb/{stem}.epcb2",
+                    },
+                },
+            },
+        }
+        (project / f"{stem}.eprj3").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8",
+        )
+    return project
+
+
+class Eprj3ExplicitManifestSelectionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.project = _build_dual_manifest_project(Path(self.tempdir.name))
+
+    def test_explicit_backup_manifest_selects_its_own_pcb(self) -> None:
+        board = read_project(self.project / "Board.eprj3", BoardSelector())
+        backup = read_project(self.project / "Backup.eprj3", BoardSelector())
+
+        self.assertEqual((board.board_name, board.pcb_uuid), ("BoardTitle", "pcb-board"))
+        self.assertEqual((backup.board_name, backup.pcb_uuid), ("BackupTitle", "pcb-backup"))
+        self.assertNotEqual(board.board_name, backup.board_name)
+        self.assertNotEqual(board.pcb_uuid, backup.pcb_uuid)
+
 
 class Eprj3ReaderContractTest(unittest.TestCase):
     def setUp(self) -> None:
