@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Literal
+from unittest import mock
 
 from boardbringup.cli import main
 from boardbringup.dft import plan_dft
@@ -25,6 +29,8 @@ from boardbringup.ir.models import (
 )
 from boardbringup.ir.normalize import normalize_raw_board
 from boardbringup.workbench import export_workbench_html
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _DATA_SCRIPT = '<script id="boardbringup-data" type="application/json">'
 _EVALUATION_SCRIPT = '<script id="boardbringup-evaluation" type="application/json">'
@@ -235,6 +241,31 @@ class WorkbenchHtmlContractTest(unittest.TestCase):
 
         _embedded_payload(document, _EVALUATION_SCRIPT)
 
+    def test_export_aligns_cartesian_y_up_axis_and_syncs_clicked_net_options(self) -> None:
+        ir = _synthetic_ir()
+        spec = _synthetic_spec()
+        state = diagnose_board(ir, spec=spec)
+        document = export_workbench_html(
+            ir, state, dft_plan=plan_dft(ir, net_names=("VCC", "GND")),
+        )
+
+        # Cartesian Y-up source coordinates are flipped once for the SVG viewport.
+        self.assertIn("const sy = y => -y;", document)
+        self.assertIn("points.map(([x, y]) => [x, sy(y)])", document)
+        self.assertIn('groups.get("BoardOutline")', document)
+
+        # Every net label is rendered as an SVG <text> node tied to its pad/point.
+        self.assertIn('shape("text"', document)
+        self.assertIn("label.textContent = item.net", document)
+
+        # Clicking a pad or test point selects the first compatible measurement option.
+        self.assertIn("optionIndex.values()", document)
+        self.assertIn("menu.value = match.option_id", document)
+        self.assertIn('new Event("change")', document)
+
+        self.assertEqual(document.count("http://"), 0)
+        self.assertEqual(document.count("https://"), 0)
+
 
 class Phase3CliContractTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -329,6 +360,44 @@ class Phase3CliContractTest(unittest.TestCase):
         self.assertEqual(document.count("http://"), 0)
         self.assertEqual(document.count("https://"), 0)
 
+    def test_partial_llm_cli_configuration_is_rejected(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            base_only, _, base_stderr = self._run([
+                "diagnose", str(self.ir_path), "--spec", str(self.spec_path),
+                "--llm-base-url", "http://127.0.0.1:9/v1", "--json",
+            ])
+            model_only, _, model_stderr = self._run([
+                "diagnose", str(self.ir_path), "--spec", str(self.spec_path),
+                "--llm-model", "demo", "--json",
+            ])
+        self.assertNotEqual(base_only, 0)
+        self.assertIn("must be configured together", base_stderr)
+        self.assertNotEqual(model_only, 0)
+        self.assertIn("must be configured together", model_stderr)
+
+    def test_unreachable_llm_falls_back_to_deterministic_recommendation(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertLogs(
+            "boardbringup.llm.client", level="WARNING",
+        ) as captured:
+            code, stdout, stderr = self._run([
+                "diagnose", str(self.ir_path), "--spec", str(self.spec_path),
+                "--llm-base-url", "http://127.0.0.1:9/v1",
+                "--llm-model", "demo-model", "--json",
+            ])
+        self.assertEqual(code, 0, stderr)
+        payload = _object(json.loads(stdout), "stdout")
+        recommendation = _object(payload["recommended_option"], "recommended_option")
+        self.assertEqual(recommendation["source"], "deterministic")
+        decision = _object(payload["llm_decision"], "llm_decision")
+        self.assertEqual(decision["kind"], "abstain")
+        warnings = _list(payload["warnings"], "warnings")
+        # An abstention is a valid grounded outcome, so the engine keeps the
+        # deterministic recommendation. The transport failure is surfaced either
+        # as a state warning or (today) as a WARNING log from the LLM client.
+        warned = any("LLM" in str(item) or "fallback" in str(item).lower() for item in warnings)
+        logged = any("abstained" in message for message in captured.output)
+        self.assertTrue(warned or logged, f"missing LLM fallback warning: {warnings!r}")
+
 
 class Phase3ProjectCliContractTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -357,6 +426,37 @@ class Phase3ProjectCliContractTest(unittest.TestCase):
         with redirect_stdout(stdout), redirect_stderr(stderr):
             code = main(argv)
         return code, stdout.getvalue(), stderr.getvalue()
+
+
+class DemoRunnerContractTest(unittest.TestCase):
+    def test_run_demo_skip_eda_is_end_to_end_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            out_dir = Path(tempdir) / "demo_out"
+            result = subprocess.run(
+                [
+                    sys.executable, "scripts/run_demo.py", "--skip-eda",
+                    "--out-dir", str(out_dir), "--json",
+                ],
+                cwd=str(_REPO_ROOT),
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = _object(
+                json.loads(result.stdout.lstrip("\ufeff").strip()), "run_demo stdout",
+            )
+            self.assertIs(summary.get("ok"), True)
+            self.assertIs(summary.get("source_sha256_unchanged"), True)
+            for name in ("workbench_board_a.html", "workbench_board_b.html"):
+                workbench = out_dir / name
+                self.assertTrue(workbench.is_file(), f"missing workbench: {workbench}")
+                document = workbench.read_text(encoding="utf-8")
+                self.assertIn("<svg", document)
+                self.assertEqual(document.count("http://"), 0)
+                self.assertEqual(document.count("https://"), 0)
 
 
 if __name__ == "__main__":
