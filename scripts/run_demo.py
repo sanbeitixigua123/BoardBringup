@@ -231,9 +231,6 @@ def _regime_observations_path(out_dir: Path, regime: int) -> Path:
 def _demo_output_paths(out_dir: Path) -> tuple[Path, ...]:
     """Every directory and file the demo creates or passes to the CLI."""
 
-    refusal_outputs = [
-        out_dir / "dft" / "refusals" / net.lower() for net in REFUSAL_NETS
-    ]
     return (
         out_dir / "doctor.json",
         out_dir / "plan_a.json",
@@ -245,7 +242,8 @@ def _demo_output_paths(out_dir: Path) -> tuple[Path, ...]:
         out_dir / "dft" / "board_a_l3",
         out_dir / "dft" / "board_b_l4",
         out_dir / "dft" / "refusals",
-        *refusal_outputs,
+        # All BoardC_Refusal nets are refused by one combined dft apply run.
+        out_dir / "dft" / "refusals" / "board_c_all",
         out_dir / "observations",
         _regime_observations_path(out_dir, 2),
         _regime_observations_path(out_dir, 3),
@@ -259,24 +257,27 @@ def _guard_output_paths(out_dir: Path) -> None:
 
 
 def _diagnose(
-    board: Path, spec: Path, mode: str, observations: Path | None, label: str,
+    target: Path, spec: Path, observations: Path | None, label: str,
+    *, mode: str | None = None,
 ) -> dict[str, object]:
-    arguments = [
-        "diagnose", str(board), "--mode", mode, "--spec", str(spec), "--json",
-    ]
+    """Diagnose a project (with ``mode``) or reuse an already written CircuitIR."""
+
+    arguments = ["diagnose", str(target), "--spec", str(spec), "--json"]
+    if mode is not None:
+        arguments.extend(["--mode", mode])
     if observations is not None:
         arguments.extend(["--observations", str(observations)])
     return _parse_json(_run_cli(arguments), label)
 
 
 def _run_diagnose_regimes(
-    board: Path, spec: Path, mode: str, snapshot_id: str, out_dir: Path,
-    artifacts: dict[str, str],
+    target: Path, spec: Path, snapshot_id: str, out_dir: Path,
+    artifacts: dict[str, str], *, mode: str | None = None,
 ) -> list[dict[str, object]]:
     regimes: list[dict[str, object]] = []
 
     _progress("运行诊断场景 1/3：未测量，仅验证断电安全门禁")
-    regime_1 = _diagnose(board, spec, mode, None, "diagnose regime 1")
+    regime_1 = _diagnose(target, spec, None, "diagnose regime 1", mode=mode)
     _require_power_gate(regime_1, False, "Regime 1")
     regimes.append({
         "regime": 1,
@@ -288,7 +289,7 @@ def _run_diagnose_regimes(
     regime_2_path = _regime_observations_path(out_dir, 2)
     _write_observations(regime_2_path, snapshot_id, _resistance_observations())
     artifacts["observations_regime_2"] = str(regime_2_path)
-    regime_2 = _diagnose(board, spec, mode, regime_2_path, "diagnose regime 2")
+    regime_2 = _diagnose(target, spec, regime_2_path, "diagnose regime 2", mode=mode)
     _require_power_gate(regime_2, True, "Regime 2")
     regimes.append({
         "regime": 2,
@@ -300,7 +301,7 @@ def _run_diagnose_regimes(
     regime_3_path = _regime_observations_path(out_dir, 3)
     _write_observations(regime_3_path, snapshot_id, _powered_observations())
     artifacts["observations_regime_3"] = str(regime_3_path)
-    regime_3 = _diagnose(board, spec, mode, regime_3_path, "diagnose regime 3")
+    regime_3 = _diagnose(target, spec, regime_3_path, "diagnose regime 3", mode=mode)
     statuses = _fault_domain_statuses(regime_3, "Regime 3")
     _require(
         statuses.get("rail:3V3_LDO") == "suspect",
@@ -330,14 +331,18 @@ def _assert_offline_workbench(path: Path) -> None:
 
 
 def _export_workbench(
-    board: Path, spec: Path, mode: str, output: Path, label: str,
-    artifacts: dict[str, str], observations: Path | None = None,
+    board: Path, spec: Path, output: Path, label: str, artifacts: dict[str, str],
+    *, mode: str | None = None, observations: Path | None = None,
     dft_plan: Path | None = None,
 ) -> None:
+    """Export a workbench for a project (with ``mode``) or a written CircuitIR."""
+
     arguments = [
-        "workbench", "export", str(board), "--mode", mode, "--spec", str(spec),
+        "workbench", "export", str(board), "--spec", str(spec),
         "--out", str(output), "--json",
     ]
+    if mode is not None:
+        arguments.extend(["--mode", mode])
     if observations is not None:
         arguments.extend(["--observations", str(observations)])
     if dft_plan is not None:
@@ -361,19 +366,19 @@ def _inspect(
 
 
 def _apply_dft(
-    source: Path, out_project: Path, net: str, levels: str, label: str,
+    source: Path, out_project: Path, nets: str | Sequence[str], levels: str, label: str,
     *, expect_rc: int = 0, expect_delivered: bool = True,
 ) -> dict[str, object]:
-    payload = _parse_json(
-        _run_cli(
-            [
-                "dft", "apply", str(source), "--net", net, "--allow-levels", levels,
-                "--no-prefer-reuse", "--json", "--out-project", str(out_project),
-            ],
-            expect_rc=expect_rc,
-        ),
-        label,
-    )
+    selected = (nets,) if isinstance(nets, str) else tuple(nets)
+    _require(selected != (), f"{label}: 至少需要指定一个网络")
+    arguments = ["dft", "apply", str(source)]
+    for net in selected:
+        arguments.extend(["--net", net])
+    arguments.extend([
+        "--allow-levels", levels, "--no-prefer-reuse", "--json",
+        "--out-project", str(out_project),
+    ])
+    payload = _parse_json(_run_cli(arguments, expect_rc=expect_rc), label)
     delivered = payload.get("delivered")
     _require(
         delivered is expect_delivered,
@@ -414,41 +419,60 @@ def _assert_l4_delivery(payload: dict[str, object], label: str) -> None:
     _require(action == "add_l4", f"{label}: VOUT_3V3 action 预期 add_l4，实际 {action!r}")
 
 
-def _assert_refusal(
-    payload: dict[str, object], net: str, output: Path, label: str,
+def _assert_refusals(
+    payload: dict[str, object], nets: Sequence[str], output: Path, label: str,
 ) -> None:
+    """Fail closed unless one combined apply refused exactly the expected nets."""
+
+    _require(len(nets) > 0, f"{label}: 拒写校验至少需要一个网络")
     status = payload.get("status")
     _require(status == "refused", f"{label}: status 预期 refused，实际 {status!r}")
     _require(payload.get("delivered") is False, f"{label}: delivered 预期 False")
     _require(not output.exists(), f"{label}: 拒写后输出目录不应存在：{output}")
+    _require(_plan_decisions(payload, label) == [], f"{label}: 拒写时 plan.decisions 必须为空")
 
     plan = payload.get("plan")
     _require(isinstance(plan, dict), f"{label}: 缺少 plan 对象")
     refusals = plan.get("refusals")
     _require(isinstance(refusals, list), f"{label}: plan.refusals 必须是列表")
-    matched = [
-        item for item in refusals
-        if isinstance(item, dict) and item.get("net_name") == net
-    ]
-    if len(matched) != 1:
-        raise DemoError(f"{label}: plan.refusals 中 {net} 的记录数为 {len(matched)}，预期 1")
-    refusal = matched[0]
-    expected_reason, expected_details = REFUSAL_EXPECTATIONS[net]
-    reason_code = refusal.get("reason_code")
     _require(
-        reason_code == expected_reason,
-        f"{label}: {net} reason_code 预期 {expected_reason}，实际 {reason_code!r}",
+        len(refusals) == len(nets),
+        f"{label}: plan.refusals 记录数为 {len(refusals)}，预期 {len(nets)}",
     )
-    detail_codes = refusal.get("detail_codes")
-    _require(
-        isinstance(detail_codes, list),
-        f"{label}: {net} detail_codes 必须是列表",
-    )
-    for code in expected_details:
+    entries: list[dict[str, object]] = []
+    for item in refusals:
+        _require(isinstance(item, dict), f"{label}: plan.refusals 条目必须是对象")
+        entries.append(item)
+
+    for net in nets:
+        expected = REFUSAL_EXPECTATIONS.get(net)
+        if expected is None:
+            raise DemoError(f"{label}: 未知的拒写网络 {net}")
+        expected_reason, expected_details = expected
+        matched = [item for item in entries if item.get("net_name") == net]
+        if len(matched) != 1:
+            raise DemoError(f"{label}: plan.refusals 中 {net} 的记录数为 {len(matched)}，预期 1")
+        refusal = matched[0]
+        reason_code = refusal.get("reason_code")
         _require(
-            code in detail_codes,
-            f"{label}: {net} detail_codes 缺少 {code}，实际 {detail_codes!r}",
+            reason_code == expected_reason,
+            f"{label}: {net} reason_code 预期 {expected_reason}，实际 {reason_code!r}",
         )
+        detail_codes = refusal.get("detail_codes")
+        _require(
+            isinstance(detail_codes, list),
+            f"{label}: {net} detail_codes 必须是列表",
+        )
+        reported = [code for code in detail_codes if isinstance(code, str)]
+        _require(
+            len(reported) == len(detail_codes),
+            f"{label}: {net} detail_codes 必须全部是字符串，实际 {detail_codes!r}",
+        )
+        for code in expected_details:
+            _require(
+                code in reported,
+                f"{label}: {net} detail_codes 缺少 {code}，实际 {reported!r}",
+            )
 
 
 def _stop_lceda() -> None:
@@ -481,20 +505,22 @@ def _run_full_mode(out_dir: Path, artifacts: dict[str, str], regimes: list[dict[
     _assert_l4_delivery(board_b_payload, "BoardB_L4 dft apply")
     artifacts["board_b_dft_output"] = str(board_b_output)
 
-    _progress("步骤 4/7：BoardC_Refusal 安全拒写反例")
-    for net in REFUSAL_NETS:
-        output = out_dir / "dft" / "refusals" / net.lower()
-        _progress(f"  拒写验证：{net}")
-        refusal_payload = _apply_dft(
-            BOARD_C, output, net, "L3,L4", f"BoardC_Refusal {net}",
-            expect_rc=2, expect_delivered=False,
-        )
-        _assert_refusal(refusal_payload, net, output, f"BoardC_Refusal {net}")
-
-    _progress("步骤 5/7：BoardA_L3 在线检查、DFT 规划与三阶段诊断")
-    snapshot_id = _inspect(
-        BOARD_A, "online", out_dir / "inspect_board_a.json", "BoardA_L3", artifacts,
+    _progress("步骤 4/7：BoardC_Refusal 4 网合并安全拒写反例")
+    refusal_output = out_dir / "dft" / "refusals" / "board_c_all"
+    _progress(f"  合并拒写验证：{', '.join(REFUSAL_NETS)}")
+    refusal_payload = _apply_dft(
+        BOARD_C, refusal_output, REFUSAL_NETS, "L3,L4", "BoardC_Refusal 全部网络",
+        expect_rc=2, expect_delivered=False,
     )
+    _assert_refusals(
+        refusal_payload, REFUSAL_NETS, refusal_output, "BoardC_Refusal 全部网络",
+    )
+
+    _progress("步骤 5/7：BoardA_L3 / BoardB_L4 在线检查、DFT 规划与三阶段诊断")
+    board_a_ir = out_dir / "inspect_board_a.json"
+    board_b_ir = out_dir / "inspect_board_b.json"
+    snapshot_id = _inspect(BOARD_A, "online", board_a_ir, "BoardA_L3", artifacts)
+    _inspect(BOARD_B, "online", board_b_ir, "BoardB_L4", artifacts)
     plan_path = out_dir / "plan_a.json"
     _run_cli([
         "dft", "plan", str(BOARD_A), "--mode", "online", "--net", "3V3_LDO",
@@ -502,15 +528,15 @@ def _run_full_mode(out_dir: Path, artifacts: dict[str, str], regimes: list[dict[
     ])
     _require(plan_path.is_file(), f"DFT 规划未写出：{plan_path}")
     artifacts["plan_a"] = str(plan_path)
-    regimes.extend(_run_diagnose_regimes(BOARD_A, SPEC_A, "online", snapshot_id, out_dir, artifacts))
+    regimes.extend(_run_diagnose_regimes(board_a_ir, SPEC_A, snapshot_id, out_dir, artifacts))
 
     _progress("步骤 6/7：导出离线 HTML 工作台")
     _export_workbench(
-        BOARD_A, SPEC_A, "online", out_dir / "workbench_board_a.html", "board_a", artifacts,
+        board_a_ir, SPEC_A, out_dir / "workbench_board_a.html", "board_a", artifacts,
         observations=_regime_observations_path(out_dir, 3), dft_plan=plan_path,
     )
     _export_workbench(
-        BOARD_B, SPEC_B, "online", out_dir / "workbench_board_b.html", "board_b", artifacts,
+        board_b_ir, SPEC_B, out_dir / "workbench_board_b.html", "board_b", artifacts,
     )
 
 
@@ -521,25 +547,23 @@ def _run_skip_eda_mode(
     _progress("离线模式：跳过 doctor / dft apply / lceda-pro stop")
 
     _progress("步骤 1/4：BoardA_L3 离线检查")
-    snapshot_a = _inspect(
-        BOARD_A, "offline", out_dir / "inspect_board_a.json", "BoardA_L3", artifacts,
-    )
+    board_a_ir = out_dir / "inspect_board_a.json"
+    board_b_ir = out_dir / "inspect_board_b.json"
+    snapshot_a = _inspect(BOARD_A, "offline", board_a_ir, "BoardA_L3", artifacts)
 
     _progress("步骤 2/4：BoardB_L4 离线检查")
-    _inspect(BOARD_B, "offline", out_dir / "inspect_board_b.json", "BoardB_L4", artifacts)
+    _inspect(BOARD_B, "offline", board_b_ir, "BoardB_L4", artifacts)
 
     _progress("步骤 3/4：BoardA_L3 三阶段离线诊断")
-    regimes.extend(
-        _run_diagnose_regimes(BOARD_A, SPEC_A, "offline", snapshot_a, out_dir, artifacts)
-    )
+    regimes.extend(_run_diagnose_regimes(board_a_ir, SPEC_A, snapshot_a, out_dir, artifacts))
 
     _progress("步骤 4/4：导出离线 HTML 工作台")
     _export_workbench(
-        BOARD_A, SPEC_A, "offline", out_dir / "workbench_board_a.html", "board_a", artifacts,
+        board_a_ir, SPEC_A, out_dir / "workbench_board_a.html", "board_a", artifacts,
         observations=_regime_observations_path(out_dir, 3),
     )
     _export_workbench(
-        BOARD_B, SPEC_B, "offline", out_dir / "workbench_board_b.html", "board_b", artifacts,
+        board_b_ir, SPEC_B, out_dir / "workbench_board_b.html", "board_b", artifacts,
     )
 
 

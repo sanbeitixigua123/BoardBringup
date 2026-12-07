@@ -1,0 +1,9 @@
+{
+  "displayName": "BoardBringup",
+  "description": "低压直流板卡投板前 DFT 测试点补全与回板交互式排障入口",
+  "openStudio": "打开 Studio",
+  "openDft": "投板前 DFT",
+  "openWorkbench": "回板排障工作台",
+  "openGuide": "安装与使用指引",
+  "about": "关于 BoardBringup"
+}

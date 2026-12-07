@@ -1,0 +1,9 @@
+{
+  "displayName": "BoardBringup",
+  "description": "DFT test points and interactive board bring-up for low-voltage DC boards",
+  "openStudio": "Open Studio",
+  "openDft": "DFT before fabrication",
+  "openWorkbench": "Bring-up workbench",
+  "openGuide": "Installation and usage guide",
+  "about": "About BoardBringup"
+}

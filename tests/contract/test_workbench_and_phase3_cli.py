@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import ModuleType
@@ -481,7 +482,322 @@ class Phase3ProjectCliContractTest(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
 
+def _completed_cli(payload: dict[str, object]) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(
+        args=["boardbringup"], returncode=0,
+        stdout=json.dumps(payload, ensure_ascii=False), stderr="",
+    )
+
+
+def _domain(domain_id: str, status: str) -> dict[str, object]:
+    return {"domain_id": domain_id, "status": status}
+
+
+def _refusal_payload(
+    expectations: dict[str, tuple[str, tuple[str, ...]]], nets: Sequence[str],
+) -> dict[str, object]:
+    refusals = [
+        {
+            "net_name": net,
+            "reason_code": expectations[net][0],
+            "detail_codes": list(expectations[net][1]),
+        }
+        for net in nets
+    ]
+    return {
+        "status": "refused",
+        "delivered": False,
+        "plan": {"decisions": [], "refusals": refusals},
+    }
+
+
+class _DemoCliDouble:
+    """Deterministic stand-in for the ``boardbringup`` CLI used by run_demo.
+
+    It records every invocation, writes the artifacts the runner expects to find
+    on disk and never touches ``lceda-pro``. Calls that would reach the EDA CLI
+    are counted so the contract test can pin the online call budget.
+    """
+
+    def __init__(
+        self, expectations: dict[str, tuple[str, tuple[str, ...]]],
+        snapshot_id: str = "snap-demo",
+    ) -> None:
+        self.expectations = expectations
+        self.snapshot_id = snapshot_id
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(
+        self, arguments: Sequence[str], *, expect_rc: int = 0,
+    ) -> subprocess.CompletedProcess[str]:
+        call = tuple(arguments)
+        self.calls.append(call)
+        if call[0] == "doctor":
+            self._check_rc(call, expect_rc, 0)
+            return _completed_cli({"available": True})
+        if call[0] == "inspect":
+            self._check_rc(call, expect_rc, 0)
+            output = self._option_path(call, "--out")
+            output.write_text(
+                json.dumps({"snapshot_id": self.snapshot_id}) + "\n", encoding="utf-8",
+            )
+            return _completed_cli({"snapshot_id": self.snapshot_id})
+        if call[0] == "dft":
+            return self._dft(call, expect_rc)
+        if call[0] == "diagnose":
+            self._check_rc(call, expect_rc, 0)
+            return _completed_cli(self._diagnosis(call))
+        if call[0] == "workbench":
+            self._check_rc(call, expect_rc, 0)
+            output = self._option_path(call, "--out")
+            output.write_text(
+                "<!doctype html><html><body><svg></svg></body></html>\n",
+                encoding="utf-8",
+            )
+            return _completed_cli({
+                "output_path": str(output), "snapshot_id": self.snapshot_id,
+            })
+        raise AssertionError(f"unexpected CLI call: {call}")
+
+    def _dft(
+        self, call: Sequence[str], expect_rc: int,
+    ) -> subprocess.CompletedProcess[str]:
+        command = call[1] if len(call) > 1 else ""
+        if command == "plan":
+            self._check_rc(call, expect_rc, 0)
+            output = self._option_path(call, "--out")
+            output.write_text("{}\n", encoding="utf-8")
+            return _completed_cli({"snapshot_id": self.snapshot_id})
+        if command != "apply":
+            raise AssertionError(f"unexpected dft call: {call}")
+        nets = self._option_values(call, "--net")
+        refused = [net for net in nets if net in self.expectations]
+        if refused:
+            self._check_rc(call, expect_rc, 2)
+            refusals = [
+                {
+                    "net_name": net,
+                    "reason_code": self.expectations[net][0],
+                    "detail_codes": list(self.expectations[net][1]),
+                }
+                for net in refused
+            ]
+            return _completed_cli({
+                "status": "refused",
+                "delivered": False,
+                "plan": {"decisions": [], "refusals": refusals},
+            })
+        self._check_rc(call, expect_rc, 0)
+        decisions: list[dict[str, object]] = []
+        for net in nets:
+            level, action = ("L4", "add_l4") if net == "VOUT_3V3" else ("L3", "add_l3")
+            decisions.append({
+                "net": {"name": net}, "selected_level": level, "action": action,
+            })
+        return _completed_cli({
+            "status": "delivered",
+            "delivered": True,
+            "plan": {"decisions": decisions, "refusals": []},
+        })
+
+    def _diagnosis(self, call: Sequence[str]) -> dict[str, object]:
+        observations = self._option_value(call, "--observations")
+        regime = Path(observations).name if observations is not None else ""
+        power_safe: bool
+        domains: list[dict[str, object]]
+        if regime == "regime_2.json":
+            power_safe = True
+            domains = [_domain("rail:VIN_5V", "candidate")]
+        elif regime == "regime_3.json":
+            power_safe = True
+            domains = [
+                _domain("rail:3V3_LDO", "suspect"),
+                _domain("rail:VIN_5V", "ruled_out"),
+            ]
+        else:
+            power_safe = False
+            domains = [_domain("rail:3V3_LDO", "candidate")]
+        return {
+            "snapshot_id": self.snapshot_id,
+            "power_safe_to_energize": power_safe,
+            "fault_domains": domains,
+        }
+
+    @staticmethod
+    def _option_values(call: Sequence[str], flag: str) -> tuple[str, ...]:
+        return tuple(
+            call[index + 1]
+            for index, token in enumerate(call)
+            if token == flag and index + 1 < len(call)
+        )
+
+    def _option_value(self, call: Sequence[str], flag: str) -> str | None:
+        values = self._option_values(call, flag)
+        return values[0] if values else None
+
+    def _option_path(self, call: Sequence[str], flag: str) -> Path:
+        value = self._option_value(call, flag)
+        if value is None:
+            raise AssertionError(f"{flag} is missing from CLI call: {call}")
+        return Path(value)
+
+    @staticmethod
+    def _check_rc(call: Sequence[str], actual: int, expected: int) -> None:
+        if actual != expected:
+            raise AssertionError(
+                f"unexpected exit code {actual} (expected {expected}): {call}",
+            )
+
+
 class DemoRunnerContractTest(unittest.TestCase):
+    def _run_full_mode_with_double(
+        self,
+    ) -> tuple[Path, _DemoCliDouble, dict[str, str], list[dict[str, object]]]:
+        runner = _load_run_demo_module()
+        expectations: dict[str, tuple[str, tuple[str, ...]]] = runner.REFUSAL_EXPECTATIONS
+        double = _DemoCliDouble(expectations)
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        out_dir = Path(tempdir.name) / "demo_out"
+        out_dir.mkdir(parents=True)
+        artifacts: dict[str, str] = {}
+        regimes: list[dict[str, object]] = []
+        with mock.patch.object(runner, "_run_cli", double):
+            runner._run_full_mode(out_dir, artifacts, regimes)
+        return out_dir, double, artifacts, regimes
+
+    def test_run_demo_full_mode_merges_all_board_c_refusals_into_one_dft_apply(self) -> None:
+        runner = _load_run_demo_module()
+        out_dir, double, _, _ = self._run_full_mode_with_double()
+        refusal_output = out_dir / "dft" / "refusals" / "board_c_all"
+
+        refusal_calls = [
+            call for call in double.calls
+            if call[:2] == ("dft", "apply") and any("board_c_all" in token for token in call)
+        ]
+        self.assertEqual(len(refusal_calls), 1, double.calls)
+
+        call = refusal_calls[0]
+        nets = double._option_values(call, "--net")
+        self.assertEqual(len(nets), len(runner.REFUSAL_NETS), call)
+        for net in runner.REFUSAL_NETS:
+            self.assertIn(net, nets)
+        self.assertEqual(double._option_value(call, "--out-project"), str(refusal_output))
+        self.assertFalse(refusal_output.exists())
+
+        guarded = runner._demo_output_paths(out_dir)
+        self.assertIn(refusal_output, guarded)
+        for net in runner.REFUSAL_NETS:
+            self.assertNotIn(out_dir / "dft" / "refusals" / net.lower(), guarded)
+
+        board_c_calls = [
+            candidate for candidate in double.calls
+            if candidate[:2] == ("dft", "apply") and str(runner.BOARD_C) in candidate
+        ]
+        self.assertEqual(len(board_c_calls), 1, double.calls)
+
+    def test_run_demo_full_mode_reuses_inspect_snapshots_for_diagnose_and_workbench(
+        self,
+    ) -> None:
+        runner = _load_run_demo_module()
+        out_dir, double, artifacts, regimes = self._run_full_mode_with_double()
+        ir_a = out_dir / "inspect_board_a.json"
+        ir_b = out_dir / "inspect_board_b.json"
+        self.assertTrue(ir_a.is_file())
+        self.assertTrue(ir_b.is_file())
+
+        inspect_calls = [call for call in double.calls if call[0] == "inspect"]
+        self.assertEqual(
+            [call[1] for call in inspect_calls],
+            [str(runner.BOARD_A), str(runner.BOARD_B)],
+        )
+
+        diagnose_calls = [call for call in double.calls if call[0] == "diagnose"]
+        self.assertEqual(len(diagnose_calls), 3, double.calls)
+        for call in diagnose_calls:
+            self.assertEqual(call[1], str(ir_a))
+            self.assertNotIn("--mode", call)
+            self.assertNotIn(str(runner.BOARD_A), call)
+
+        workbench_calls = [
+            call for call in double.calls if call[:2] == ("workbench", "export")
+        ]
+        self.assertEqual(len(workbench_calls), 2, double.calls)
+        self.assertEqual([call[2] for call in workbench_calls], [str(ir_a), str(ir_b)])
+        for call in workbench_calls:
+            self.assertNotIn("--mode", call)
+            self.assertNotIn(str(runner.BOARD_A), call)
+            self.assertNotIn(str(runner.BOARD_B), call)
+
+        self.assertEqual(len(regimes), 3)
+        self.assertEqual(artifacts["inspect_BoardA_L3"], str(ir_a))
+        self.assertEqual(artifacts["inspect_BoardB_L4"], str(ir_b))
+
+    def test_run_demo_full_mode_bounds_online_eda_calls_and_records_artifacts(self) -> None:
+        _, double, artifacts, _ = self._run_full_mode_with_double()
+
+        eda_calls = [
+            call for call in double.calls if call[0] in ("doctor", "inspect", "dft")
+        ]
+        self.assertEqual(len(eda_calls), 7, eda_calls)
+        self.assertEqual(sum(1 for call in eda_calls if call[0] == "doctor"), 1)
+        self.assertEqual(sum(1 for call in eda_calls if call[:2] == ("dft", "apply")), 3)
+        self.assertEqual(sum(1 for call in eda_calls if call[0] == "inspect"), 2)
+        self.assertEqual(sum(1 for call in eda_calls if call[:2] == ("dft", "plan")), 1)
+        self.assertEqual(sum(1 for call in double.calls if call[0] == "diagnose"), 3)
+        self.assertEqual(sum(1 for call in double.calls if call[0] == "workbench"), 2)
+
+        for name in (
+            "inspect_BoardA_L3",
+            "inspect_BoardB_L4",
+            "plan_a",
+            "workbench_board_a",
+            "workbench_board_b",
+        ):
+            self.assertIn(name, artifacts)
+
+    def test_assert_refusals_rejects_inconsistent_board_c_payloads(self) -> None:
+        runner = _load_run_demo_module()
+        expectations: dict[str, tuple[str, tuple[str, ...]]] = runner.REFUSAL_EXPECTATIONS
+        nets = tuple(runner.REFUSAL_NETS)
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        output = Path(tempdir.name) / "board_c_all"
+
+        runner._assert_refusals(_refusal_payload(expectations, nets), nets, output, "valid")
+
+        with_decisions = _refusal_payload(expectations, nets)
+        _object(with_decisions["plan"], "plan")["decisions"] = [{"net": {"name": "NET_POUR"}}]
+        with self.assertRaises(runner.DemoError):
+            runner._assert_refusals(with_decisions, nets, output, "decisions")
+
+        missing_detail = _refusal_payload(expectations, nets)
+        for item in _list(
+            _object(missing_detail["plan"], "plan")["refusals"], "refusals",
+        ):
+            entry = _object(item, "refusal")
+            if entry["net_name"] == "NET_EDGE":
+                entry["detail_codes"] = []
+        with self.assertRaises(runner.DemoError):
+            runner._assert_refusals(missing_detail, nets, output, "missing detail")
+
+        missing_net = _refusal_payload(expectations, nets[1:])
+        with self.assertRaises(runner.DemoError):
+            runner._assert_refusals(missing_net, nets, output, "missing net")
+
+        renamed_net = _refusal_payload(expectations, nets)
+        for item in _list(_object(renamed_net["plan"], "plan")["refusals"], "refusals"):
+            entry = _object(item, "refusal")
+            if entry["net_name"] == "NET_POUR":
+                entry["net_name"] = "NET_OTHER"
+        with self.assertRaises(runner.DemoError):
+            runner._assert_refusals(renamed_net, nets, output, "renamed net")
+
+        output.mkdir(parents=True)
+        with self.assertRaises(runner.DemoError) as caught:
+            runner._assert_refusals(_refusal_payload(expectations, nets), nets, output, "exists")
+        self.assertIn("输出目录", str(caught.exception))
+
     def test_run_demo_skip_eda_ignores_partial_parent_llm_env(self) -> None:
         with tempfile.TemporaryDirectory() as tempdir:
             out_dir = Path(tempdir) / "demo_out"

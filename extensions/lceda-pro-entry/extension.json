@@ -1,0 +1,48 @@
+{
+  "name": "boardbringup-entry",
+  "uuid": "b0a4db4166a54f109e2c7c88d15e0150",
+  "displayName": "BoardBringup",
+  "description": "低压直流板卡投板前 DFT 测试点补全与回板交互式排障入口",
+  "version": "1.5.0",
+  "publisher": "BoardBringup",
+  "engines": {"eda": ">=3.2.0"},
+  "license": "MIT",
+  "categories": "Other",
+  "keywords": ["DFT", "TestPoint", "Bringup", "BoardBringup"],
+  "images": {"logo": "./images/logo.png"},
+  "activationEvents": {},
+  "entry": "./dist/index",
+  "dependentExtensions": {},
+  "headerMenus": {
+    "home": [{
+      "id": "boardbringupMenu", "title": "BoardBringup",
+      "menuItems": [
+        {"id": "openStudio", "title": "打开 Studio", "registerFn": "openStudio"},
+        {"id": "openDft", "title": "投板前 DFT", "registerFn": "openDft"},
+        {"id": "openWorkbench", "title": "回板排障工作台", "registerFn": "openWorkbench"},
+        {"id": "openGuide", "title": "安装与使用指引", "registerFn": "openGuide"},
+        {"id": "about", "title": "关于 BoardBringup", "registerFn": "about"}
+      ]
+    }],
+    "schematic": [{
+      "id": "boardbringupMenu", "title": "BoardBringup",
+      "menuItems": [
+        {"id": "openStudio", "title": "打开 Studio", "registerFn": "openStudio"},
+        {"id": "openDft", "title": "投板前 DFT", "registerFn": "openDft"},
+        {"id": "openWorkbench", "title": "回板排障工作台", "registerFn": "openWorkbench"},
+        {"id": "openGuide", "title": "安装与使用指引", "registerFn": "openGuide"},
+        {"id": "about", "title": "关于 BoardBringup", "registerFn": "about"}
+      ]
+    }],
+    "pcb": [{
+      "id": "boardbringupMenu", "title": "BoardBringup",
+      "menuItems": [
+        {"id": "openStudio", "title": "打开 Studio", "registerFn": "openStudio"},
+        {"id": "openDft", "title": "投板前 DFT", "registerFn": "openDft"},
+        {"id": "openWorkbench", "title": "回板排障工作台", "registerFn": "openWorkbench"},
+        {"id": "openGuide", "title": "安装与使用指引", "registerFn": "openGuide"},
+        {"id": "about", "title": "关于 BoardBringup", "registerFn": "about"}
+      ]
+    }]
+  }
+}

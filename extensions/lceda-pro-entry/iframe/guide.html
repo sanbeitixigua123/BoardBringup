@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>BoardBringup 安装与使用指引</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:28px;background:#eef3f7;color:#15334a;font:16px/1.7 system-ui,sans-serif}
+    main{max-width:760px;margin:auto}h1{font-size:26px;margin-top:0}h2{font-size:19px}
+    section{background:white;border:1px solid #c9d6e0;border-radius:12px;padding:18px;margin:18px 0}
+    .button,button{display:inline-block;padding:10px 18px;background:#123b5a;color:white;border:0;border-radius:8px;font:inherit;text-decoration:none;cursor:pointer}
+    button{background:#40647c;margin-left:8px}code{background:#e9f0f5;padding:3px 5px}svg{width:100%;height:auto}
+    a:focus,button:focus{outline:3px solid #d07719;outline-offset:3px}.note{color:#456174}
+  </style>
+</head>
+<body><main>
+  <h1>BoardBringup · 从工程到可测、可排障</h1>
+  <p>此页可离线使用。请先在本机安装 Python 3.11 或更新版本及 BoardBringup，再安装入口扩展。</p>
+  <section>
+    <h2>1 · 一键配置入口</h2>
+    <p>在 BoardBringup 项目目录双击 <code>安装EDA插件.bat</code>，生成扩展并注册当前 Windows 用户的唤起协议。</p>
+    <svg viewBox="0 0 620 88" role="img" aria-label="运行安装脚本，生成扩展文件并注册协议">
+      <rect x="1" y="1" width="250" height="72" rx="10" fill="#123b5a"/><text x="20" y="44" fill="white" font-size="18">安装EDA插件.bat</text>
+      <path d="M268 37h60m-12-10 12 10-12 10" fill="none" stroke="#40647c" stroke-width="3"/>
+      <rect x="345" y="1" width="274" height="72" rx="10" fill="#e9f0f5"/><text x="365" y="32" fill="#15334a" font-size="17">生成 .eext 文件</text><text x="365" y="57" fill="#15334a" font-size="17">注册 boardbringup 协议</text>
+    </svg>
+  </section>
+  <section>
+    <h2>2 · 在 EDA 中加载扩展</h2>
+    <p>嘉立创 EDA 专业版：<strong>设置 → 扩展 → 扩展管理器 → 加载扩展</strong>，选择安装脚本生成的 <code>boardbringup-entry_v1.5.0.eext</code>。</p>
+    <p>加载后，在主页、原理图或 PCB 的 <strong>BoardBringup</strong> 菜单选择「打开 Studio」「投板前 DFT」或「回板排障工作台」。</p>
+  </section>
+  <section>
+    <h2>3 · 立即唤起</h2>
+    <a class="button" href="boardbringup://launch?v=1&amp;action=open" target="_blank" rel="noopener">打开 BoardBringup</a>
+    <button id="fallback" type="button">备用唤起</button>
+    <p id="status" role="status" aria-live="polite" class="note">浏览器可能询问是否允许打开本机应用。</p>
+    <p>未注册协议或点击后无响应时，请运行 <code>安装EDA插件.bat</code>。也可运行 <code>启动BoardBringup.bat</code> 直接打开工作台。</p>
+    <p class="note">工程名称只用于显示提示；请在 Studio 内选择并确认工程。首次启动服务可能需要几秒钟。</p>
+  </section>
+</main>
+<script>
+  document.getElementById("fallback").addEventListener("click", function () {
+    try {
+      var opened = window.open("boardbringup://launch?v=1&action=open", "_blank", "noopener");
+      document.getElementById("status").textContent = opened ? "已请求打开本机应用。" : "已请求唤起；若无响应，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。";
+    } catch (error) {
+      document.getElementById("status").textContent = "唤起被阻止，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。";
+    }
+  });
+</script>
+</body></html>
