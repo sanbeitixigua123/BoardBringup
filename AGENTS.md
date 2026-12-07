@@ -23,11 +23,11 @@
 ## 2. 多代理省额度强制分工铁律（严禁违背）
 为最大化节省 Antigravity 额度并发挥各模型专长，所有开发与维护任务必须按以下职责拆单：
 
-1. **Codex（默认显式使用 `-Model "gpt-6.2-sol"`，不修改 `~/.codex/config.toml`）**：
+1. **Codex（按用户当轮指定或 `~/.codex/config.toml` 当前生效渠道执行，严禁修改 `~/.codex/config.toml`）**：
    - 复杂架构与接口契约设计、技术决策与风险裁决；
    - `lceda-pro` 官方 CLI 桥接层（`eda.py`）、轻几何避让与写入引擎（`dft.py`）、事务/副本恢复与验收门禁（`VerificationGate`）、故障域诊断核心（`diagnose.py`）；
    - 每个功能模块或里程碑结束后的原生交叉审查（`invoke-codex.ps1 -Mode review`）。
-2. **dsh（默认显式使用 `-Provider magpie -Model "vultr/deepseek-v4.1-flash-1017"`）**：
+2. **dsh（严禁硬编码 `vultr` 等单一后端；统一走 Magpie 路由组 `auto/deepseek-v4.1-flash`，即默认不传 `-Provider`/`-Model`，直接跟随 `~/.dsh/profiles/headless/cordis.patch.yml` 当前默认配置，严禁修改配置文件）**：
    - **README 实时更新与所有 Markdown 文档/报告/目标验收表维护**；
    - 铺量编码、器件约束模板数据整理、离线只读 `.eprj3` 解析映射、静态交互式 HTML/SVG 前端工作台；
    - 单元测试（`tests/`）补全、样例配置文件与批量回归脚本。
