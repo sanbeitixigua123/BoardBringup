@@ -13,7 +13,7 @@
 | 项目 | 当前状态 |
 | --- | --- |
 | 所处阶段 | **Phase 0、Phase 1、Phase 2、Phase 3 与 V1.5 Studio 均已实现并验证**：Phase 2 覆盖 DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁，三块原创板 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 的严格写入正例、安全拒写反例与确定性重跑全部实证；Phase 3 覆盖表驱动诊断模板、焊接顺序指引、故障域诊断引擎、Grounded LLM 选择器、离线 HTML5/SVG 工作台与 `diagnose` / `workbench export` CLI，并完成 Codex 交叉审查 P1/P2 加固；**V1.5 落地「开箱即点」本地 Web Studio 与零手写 YAML Spec 确定性推断**：双击 `启动BoardBringup.bat` 或 `python -m boardbringup ui` 即可在浏览器完成只读检查、DFT 规划、Spec 推断/确认与离线工作台导出；**V1.5 真机可用性修复与 `.eext` 入口插件**：修复 Windows 弹窗工作线程 Tk 死锁、样板首次点击、默认 `auto` 完整快照交付、Spec 防抖与确认刷新竞态、页面刷新 `sessionStorage` 会话恢复，新增隔离预览一次性 `preview-ticket`、「当前嘉立创 EDA 中已打开的工程」只读导入面板，以及嘉立创 EDA 专业版 `.eext` 顶部菜单入口与零管理员 `boardbringup://` 唤起协议；**V1.5 Studio UI V3 工作台升级**：紧凑吸顶壳 + WAI-ARIA 三标签页、交互式 CAD 板图画布、逐网络决策筛选与预设、多告警折叠与中文化，并完成 Edge（Playwright）端到端回归 |
-| 代码状态 | `src/boardbringup/`、`tests/` 与 `extensions/lceda-pro-entry/` 已落地；`python -m unittest discover -s tests` 实测 **`Ran 326 tests`，`OK`**（退出码 `0`），其中 `tests/contract/test_studio_server.py` 29 项覆盖 CLI 复用隔离、停机守卫与 HTTP/安全合约、`tests/contract/test_lceda_cli_adapter.py` 44 项含单文件 `.eprj2` 会话探测、直接路径校验与 DRC 矛盾态拦截验证；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库；仓库已附带 MIT [LICENSE](LICENSE)、一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)、双击启动器 [`启动BoardBringup.bat`](启动BoardBringup.bat)、一键插件安装器 [`安装EDA插件.bat`](安装EDA插件.bat) 与确定性构建产物 `dist/boardbringup-entry_v1.5.0.eext` |
+| 代码状态 | `src/boardbringup/`、`tests/` 与 `extensions/lceda-pro-entry/` 已落地；`python -m unittest discover -s tests` 实测 **`Ran 330 tests`，`OK`**（退出码 `0`），其中 `tests/contract/test_studio_server.py` 29 项覆盖 CLI 复用隔离、停机守卫与 HTTP/安全合约、`tests/contract/test_lceda_cli_adapter.py` 44 项含单文件 `.eprj2` 会话探测、直接路径校验与 DRC 矛盾态拦截验证；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库；仓库已附带 MIT [LICENSE](LICENSE)、一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)、双击启动器 [`启动BoardBringup.bat`](启动BoardBringup.bat)、一键插件安装器 [`安装EDA插件.bat`](安装EDA插件.bat) 与确定性构建产物 `dist/boardbringup-entry_v1.5.0.eext` |
 | 只读底座 | `.eprj3`（目录与 manifest 两种输入）与 `.eprj2` 离线读取器、官方 CLI 在线适配器共用同一条规范化链路，产出同一 `CircuitIR`；`.eprj3` / `.epcb2` 已完成真实工程的原生字段映射（`eda/offline/eprj3.py`），工程根目录受路径逃逸与符号链接防护 |
 | 原创验收工程 | `examples/boards/{BoardA_L3,BoardB_L4,BoardC_Refusal}` 三块脱敏原创 `.eprj3` 工程，配套规格 `examples/specs/{board_a_spec.yaml,board_b_spec.yaml}` 与验收记录 `docs/acceptance/*` |
 | DFT 规划 | `plan_dft` 支持 `L0_existing_testpoint`、`L1_exposed_pad`（要求已验证 `exposed=True`）、`L3_direct_testpoint`、`L4_short_stub_testpoint`；`L2`、背面布放、覆铜重铺为显式禁用的扩展插槽 |
@@ -156,13 +156,13 @@ tests/
   unit/test_dft_geometry_and_strategies.py  # 43 项：板框提取、碰撞分类、铜层 opaque 线障、L0/L1/L3/L4 策略与写入计划
   unit/test_diagnosis_engine.py          # 15 项：五类模板、阶段锁、断电门禁、信息增益与 LLM Grounding
   unit/test_spec_inference_and_confirmation.py  # 25 项：确定性 Spec 推断、负压前缀防误判、required_nets 哈希、board_name 脏检查、多地/默认 50Ω 确认、draft/stale/confirmed 与覆盖清单
-  contract/test_offline_readers.py       # 16 项：离线读取、确定性、选择器与路径拒绝
+  contract/test_offline_readers.py       # 18 项：离线读取、确定性、选择器与路径拒绝
   contract/test_lceda_cli_adapter.py     # 44 项：CLI 适配、暂存副本、保存/回读/飞线/DRC 矛盾态拦截/CSV 解析与单文件 .eprj2 活跃会话探测
   contract/test_llm_grounding_contract.py    # 13 项：决策封闭、Grounding 与拒绝降级
   contract/test_verification_gates.py    # 49 项：5 道门禁、交付后 SHA 失配回滚与事务/注入式 fail-closed 反例
   contract/test_dft_cli_and_write_adapter.py # 20 项：DFT CLI、参数、写入适配与交付边界
   contract/test_workbench_and_phase3_cli.py  # 17 项：诊断/工作台 CLI、LLM opt-in 参数、离线 HTML、XSS、观测导入导出，以及 run_demo 合并拒写与快照复用契约
-  contract/test_application_services.py  # 34 项：PathGrant 不覆盖分配、协调器单线程/文件锁/取消/幂等、PlanApproval 与 options_hash
+  contract/test_application_services.py  # 36 项：PathGrant 不覆盖分配、协调器单线程/文件锁/取消/幂等、PlanApproval 与 options_hash
   contract/test_studio_server.py         # 29 项：loopback 绑定、Host/Origin/token 拒绝、静态白名单、preview-ticket 隔离、请求上限、停机守卫、CLI 单实例复用与活跃会话只读识别
   contract/test_eext_package.py          # 12 项：URI 白名单、字节确定性打包、清单/入口契约、单实例复用、超时进程回收与伪造状态回退
 scripts/
@@ -236,7 +236,7 @@ docs/
 - `server.py`：仅绑定 `127.0.0.1` 的标准库 loopback HTTP 服务与优雅停机，无外链、无动态 `innerHTML`。
 - `static/{index.html,app.css,app.js}`：中文三步向导（工程选择、SVG DFT 地图 + 5 门禁进度卡片、零 YAML Spec 表格编辑器与工作台预览）；Spec 编辑 350 ms 防抖 + 编辑序号防竞态，页面刷新经 `sessionStorage` 恢复会话。
 
-**`tests/`**：`unit/test_ir_normalize.py`（9 项）、`unit/test_dft_geometry_and_strategies.py`（43 项）、`unit/test_diagnosis_engine.py`（15 项）、`unit/test_spec_inference_and_confirmation.py`（25 项）、`contract/test_offline_readers.py`（16 项）、`contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 活跃会话探测）、`contract/test_llm_grounding_contract.py`（13 项）、`contract/test_verification_gates.py`（49 项）、`contract/test_dft_cli_and_write_adapter.py`（20 项）、`contract/test_workbench_and_phase3_cli.py`（17 项）、`contract/test_application_services.py`（34 项）、`contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`contract/test_eext_package.py`（12 项），合计 **326 项**。
+**`tests/`**：`unit/test_ir_normalize.py`（9 项）、`unit/test_dft_geometry_and_strategies.py`（43 项）、`unit/test_diagnosis_engine.py`（15 项）、`unit/test_spec_inference_and_confirmation.py`（25 项）、`contract/test_offline_readers.py`（18 项）、`contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 活跃会话探测）、`contract/test_llm_grounding_contract.py`（13 项）、`contract/test_verification_gates.py`（49 项）、`contract/test_dft_cli_and_write_adapter.py`（20 项）、`contract/test_workbench_and_phase3_cli.py`（17 项）、`contract/test_application_services.py`（36 项）、`contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`contract/test_eext_package.py`（12 项），合计 **330 项**。
 
 ### 4.3 已实证的运行时事实
 
@@ -253,7 +253,7 @@ docs/
 | **坐标与单位契约** | `ir/normalize.py` | 几何入场统一换算为 mil（`mil`=1.0、`mm`=1000/25.4、`inch`=1000），坐标按笛卡尔 Y 轴朝上语义处理，旋转角不做换算；几何保留 4 位小数并将 `-0.0` 归一为 `0.0` | 在线/离线坐标一致性已验证到"同一 `CircuitIR` 语义"；离线样本暂无板级图元 |
 | **严格写入正例（去覆铜隔离副本）** | `dft/workflow.py` + `verification/gates.py` | 真实 `lceda-pro` 端到端 `dft apply`：strict `L3` 与 strict `L4` 均通过 `explicit_save`、`reopen_readback`、`ratline_zero`、`detailed_drc`、`testpoint_export` 五道门禁，`delivered=True`；源 SHA256 不变（0 diff）；重开 `inspect` 一致；`L4` 为单条短支路 + 原生 SMD `TEST` + `TopSilkscreen` 标签 | 正例运行在由官方 `eda.pcb_PrimitivePour.delete()` 派生的去覆铜临时副本上，**不等于满铺原始工程可直接写入** |
 | **满铺拒写反例** | `dft/planner.py` + `dft/geometry.py` | 真实满铺单板样本上，`dft plan --allow-levels L3,L4` 与 `dft apply --allow-levels L3,L4` 对全部 **13 个网络**拒写（`POUR_COLLISION`，退出码 `2`，`delivered=False`，0 个泄漏输出文件，源 SHA256 不变） | 拒写结论仅限该样本；不覆盖异网铜、禁布与板框越界的真实硬件样本 |
-| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests` 实测 **`Ran 326 tests`，`OK`**（退出码 `0`）；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；`.epcb2` 原生字段离线解析已由 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程的网络 / 焊盘 / 走线离线核对；Phase 3 回归由 `tests/unit/test_diagnosis_engine.py` 与 `tests/contract/test_workbench_and_phase3_cli.py`（17 项，含 opt-in LLM 参数、工作台交互，以及 `run_demo` 单次合并 4 网拒写与快照复用契约）覆盖；V1.5 由 `tests/contract/test_application_services.py`（34 项）、`tests/unit/test_spec_inference_and_confirmation.py`（25 项）、`tests/contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`tests/contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 会话探测）与 `tests/contract/test_eext_package.py`（12 项）覆盖 | 仅 Python 标准库 `unittest`；UI V3 的键盘/画布行为由外部 Edge + Playwright 回归覆盖，不进入 `unittest` 统计；不含物理样板实测 |
+| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests` 实测 **`Ran 330 tests`，`OK`**（退出码 `0`）；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；`.epcb2` 原生字段离线解析已由 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程的网络 / 焊盘 / 走线离线核对；Phase 3 回归由 `tests/unit/test_diagnosis_engine.py` 与 `tests/contract/test_workbench_and_phase3_cli.py`（17 项，含 opt-in LLM 参数、工作台交互，以及 `run_demo` 单次合并 4 网拒写与快照复用契约）覆盖；V1.5 由 `tests/contract/test_application_services.py`（36 项）、`tests/unit/test_spec_inference_and_confirmation.py`（25 项）、`tests/contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`tests/contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 会话探测）与 `tests/contract/test_eext_package.py`（12 项）覆盖 | 仅 Python 标准库 `unittest`；UI V3 的键盘/画布行为由外部 Edge + Playwright 回归覆盖，不进入 `unittest` 统计；不含物理样板实测 |
 | **本地 Studio 活体冒烟** | `studio/server.py` + `studio/routes.py` + `application/` | 真机启动 `python -m boardbringup ui --no-browser --port 0`：完成 `auth/exchange` 一次性 token 交换、`BoardA_L3` 在线检查与 `L3` DFT 规划、自动推断并确认 Spec、导出离线 HTML 工作台与优雅停机；全程源工程 SHA256 零变动 | 单机单用户、仅 `127.0.0.1`；未覆盖多人并发与公网暴露 |
 | **隔离工作台预览** | `studio/routes.py` + `studio/security.py` | 一次性 `preview-ticket`（60 s TTL、单次消费）换取 `/preview/<ticket>`；响应独立使用 `sandbox allow-scripts` CSP，内联样式/脚本可运行，且预览不携带 `X-Studio-Token`；`contract/test_studio_server.py` 覆盖无 token 拒绝与 ticket 消费 | 预览与 Studio 同源部署；未覆盖跨用户/跨主机场景 |
 | **Entrance 插件确定性打包与协议唤起** | `studio/launcher.py` + `scripts/build_eext.py` + `scripts/install_eext.py` | 两次构建字节一致（固定 2026-01-01 时间戳、按名排序、6 个成员）；`install_eext.py --no-reveal --json` 实测退出码 `0`，输出产物路径、SHA256 与 `protocol_registered=true`，仅写当前用户 HKCU；`boardbringup launch --uri ... --dry-run --json` 实测 `cold_dry_run` + `uri_valid=true`，退出码 `0` | 仅 Windows 注册协议；EDA 客户端内菜单呈现需人工加载扩展确认 |
@@ -269,6 +269,7 @@ docs/
 | **Studio 交互与交付门禁加固** | `studio/static/{app.css,app.js}` | 顶部状态区吸顶常驻；体检/规划/交付等并发操作互斥防抖，过期响应按操作代数丢弃（消除 `STALE_PLAN` 误报）；体检成功后自动串联规划与 Spec 草稿；策略等级 / 网络筛选 / 复用偏好任一变更都会禁用旧规划的交付按钮，并提示重新生成规划 | 仅前端按钮级门禁；最终写入仍以服务端 `PlanApproval` 的 `options_hash` 校验为准 |
 | **Spec 角色、退出与发布安全加固** | `diagnosis/spec_document.py` + `studio/state.py` + `application/coordinator.py` | `SpecDocument` 要求纳入检查的供电轨保持 power/input/output 角色，改角色不能绕过断电电阻检查；安全退出先等待串行工作线程收敛，活动 EDA 会话在收尾阶段正常 `close_destroy`；隔离工作台导出在提交前于锁内复核工程代次、体检快照与 Spec 文档，输出以独占创建方式落盘，复核不一致即拒绝发布 | 仅覆盖 Studio 本机单用户流程；跨进程并发与公网场景未覆盖 |
 | **5 路审计复查与 8 组安全/交互加固** | `eda/` + `dft/` + `diagnosis/` + `studio/` + `extensions/` | 拦截原生 DRC `state="failed"` 且 `totalCount=0` 矛盾响应；`list_user_sessions` 直接路径拒绝非法字符、UNC、设备前缀与非 `.eprj3`/`.eprj2` 工程；交付 `rename` 后输出 SHA256 失配立即删除回滚目标并置 `rejected`；铜层 `opaque_records` `line` 纳入 `KEEPOUT_OR_FILL_COLLISION`；`SpecDocument` 将 `required_nets` 纳入内容哈希、`apply_spec_edits` 校验 `board_name` 变更；负压正则补全识别 `V-5V0`/`AVDD-5V`/`VCC-12V`；`StudioState._inspection` 增 `_stopped` 守卫；`launch_from_uri` 超时二次探测失败后终止孤儿子进程；Studio 板图拖拽加 `setPointerCapture`/`buttons===0` 与重绘清 `is-panning`、`performSpecSync` 保留在途编辑输入、`confirmSpec` 锁定确认表单、`.eext` `openGuide` 容错保护；6 个测试文件新增 9 项回归覆盖并重跑 Edge E2E（`E2E_STUDIO_V3_PASS`） | 仅覆盖本轮 5 路只读审计复查确认的缺陷与单机场景 |
+| **第二轮全仓审计复查与 7 组加固** | `eda/offline/` + `application/` + `diagnosis/` + `studio/` | `eprj3` 确立 `manifest` 单位优先（单条 `unit` 冲突改为告警不静默覆盖）；`eprj2` 检查路径及全部祖先目录符号链接/reparse point；`ExecutionCoordinator.cancel` 对 `queued` 任务立即解绑幂等键且 `_work` 增 `BaseException` 清理；`PathGrantStore.register_artifact` 强制校验 `workspace_id` 范围边界（`submit_dft_apply` / `export_workbench_artifact` 传入）；`confirmSpec` `finally` 不再因 `generation` 变化遗留禁用态（保护 `#ack-defaults`）；`inference` 负压前缀收窄为 `VEE/VSS/VNEG/V` 避免 `AVDD-3.3`/`VDD-1.8`/`VCC-5V` 误判；`launch_from_uri` `terminate()` 后调用 `wait(timeout=2.0)`/`kill()` 回收进程；新增 4 项回归覆盖并重跑 `330` 项单测与 Edge E2E（`E2E_STUDIO_V3_PASS`） | 仅覆盖本轮只读审计复查确认的缺陷与单机场景 |
 
 ### 4.4 快照与证据契约
 
@@ -324,7 +325,7 @@ docs/
 | `BoardA_L3` 5 道 Fail-Closed 门禁交付 | 通过，`delivered=True`，源工程 SHA256 零变动 |
 | 离线 HTML 沙盒预览 | 通过，预览独立 CSP 生效且不携带宿主 token |
 
-> 口径：上述回归在真实 Edge（Playwright 驱动）内核实测，浏览器侧 `CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`，全程源工程 SHA256 零变动。该回归为外部浏览器验证，不计入 `unittest` 的 326 项统计。
+> 口径：上述回归在真实 Edge（Playwright 驱动）内核实测，浏览器侧 `CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`，全程源工程 SHA256 零变动。该回归为外部浏览器验证，不计入 `unittest` 的 330 项统计。
 
 ---
 
@@ -466,7 +467,7 @@ python scripts/install_eext.py
 | --- | --- | --- |
 | 前端脚本语法 | `node -c src/boardbringup/studio/static/app.js` | 退出码 `0` |
 | 插件入口语法 | `node -c extensions/lceda-pro-entry/dist/index.js` | 退出码 `0` |
-| 全量单元与契约测试 | `python -m unittest discover -s tests` | **`Ran 326 tests`，`OK`**，退出码 `0`；含 `test_studio_server.py` 29 项（CLI 复用隔离、停机守卫与 HTTP/安全合约）与 `test_lceda_cli_adapter.py` 44 项（含单文件 `.eprj2` 会话探测与 DRC 矛盾态拦截） |
+| 全量单元与契约测试 | `python -m unittest discover -s tests` | **`Ran 330 tests`，`OK`**，退出码 `0`；含 `test_studio_server.py` 29 项（CLI 复用隔离、停机守卫与 HTTP/安全合约）与 `test_lceda_cli_adapter.py` 44 项（含单文件 `.eprj2` 会话探测与 DRC 矛盾态拦截） |
 | 本地单文件 `.eprj2` 会话探测 | `python -m unittest tests.contract.test_lceda_cli_adapter` | **`Ran 44 tests`，`OK`**；`test_list_user_sessions_probes_a_pathless_single_file_eprj2` 通过，后缀探针命中本地单文件工程且不误判云端 |
 | Studio CLI 复用隔离与安全合约 | `python -m unittest tests.contract.test_studio_server` | **`Ran 29 tests`，`OK`**；含单实例复用不覆盖运行时、停机 `STALE_PLAN` 守卫、Host/Origin/token 拒绝、静态白名单与 request 上限 |
 | 插件构建与用户级安装 | `python scripts/install_eext.py --no-reveal --json` | 退出码 `0`；输出 `dist/boardbringup-entry_v1.5.0.eext`、SHA256、6 个成员、`protocol_registered=true`；重复构建 SHA256 不变 |
@@ -483,9 +484,9 @@ python scripts/install_eext.py
 | --- | --- | --- | --- |
 | **Phase 0** | 官方 CLI 能力摸底与立项冻结 | 6 项冒烟实测记录、运行时特征与覆铜策略定案、架构定稿 | ✅ **已过关**：6/6 `PASS`、无头 10/10、源文件零改动 |
 | **Phase 1** | 只读底座与 `CircuitIR` 骨架 | `ir/`、`eda/ports.py`、`lceda_cli.py` 与固定桥接、`eda/offline/` 两种格式读取、六个端口契约骨架 | ✅ **已验收**：双模式确定性快照、源 SHA256 零改动、Fail-Closed 翻译契约成立 |
-| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已验收**：指标 ① ② ③ 已在原始 A/B/C `.eprj3` 工程上实证，当前全量 326 项测试通过、`node -c` 通过，并完成 Codex 交叉审查加固 |
+| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已验收**：指标 ① ② ③ 已在原始 A/B/C `.eprj3` 工程上实证，当前全量 330 项测试通过、`node -c` 通过，并完成 Codex 交叉审查加固 |
 | **Phase 3** | 表驱动诊断、LLM 下一步测量 Grounding 与离线交互式上电工作台 | `diagnosis/` 规则引擎与五类模板、`llm/` Grounding 接入、离线工作台、演示材料 | 核心软件闭环与多工况仿真回归已验证；真实硬件样板实测与演示视频仍待完成 |
-| **V1.5** | 开箱即点本地 Web Studio、零手写 YAML Spec 推断、嘉立创 EDA 专业版 `.eext` 入口插件与 Studio UI V3 工作台 | `application/` 共享服务与路径授权、`studio/` loopback 服务与三标签工作台、`diagnosis/spec_document.py` + `inference.py`、`ui` / `install-eext` / `launch` 子命令、双击启动器与插件安装器、`extensions/lceda-pro-entry/` 与 `dist/boardbringup-entry_v1.5.0.eext` | ✅ **软件闭环已验收**：326 项测试通过、三处 `node -c` 通过；Studio UI V3 三标签工作台、交互式 CAD 画布、决策筛选/预设与 Edge（Playwright）端到端回归通过；真机 `ui --no-browser --port 0` 完成 token 交换 / 在线检查 / L3 规划 / Spec 推断确认 / 工作台导出 / 优雅停机，源 SHA256 零变动；`.eext` 构建校验、HKCU 协议注册与 `launch --dry-run` 实测通过；真实硬件与视频仍按 ④⑤ 口径为 `进行中` |
+| **V1.5** | 开箱即点本地 Web Studio、零手写 YAML Spec 推断、嘉立创 EDA 专业版 `.eext` 入口插件与 Studio UI V3 工作台 | `application/` 共享服务与路径授权、`studio/` loopback 服务与三标签工作台、`diagnosis/spec_document.py` + `inference.py`、`ui` / `install-eext` / `launch` 子命令、双击启动器与插件安装器、`extensions/lceda-pro-entry/` 与 `dist/boardbringup-entry_v1.5.0.eext` | ✅ **软件闭环已验收**：330 项测试通过、三处 `node -c` 通过；Studio UI V3 三标签工作台、交互式 CAD 画布、决策筛选/预设与 Edge（Playwright）端到端回归通过；真机 `ui --no-browser --port 0` 完成 token 交换 / 在线检查 / L3 规划 / Spec 推断确认 / 工作台导出 / 优雅停机，源 SHA256 零变动；`.eext` 构建校验、HKCU 协议注册与 `launch --dry-run` 实测通过；真实硬件与视频仍按 ④⑤ 口径为 `进行中` |
 
 > 路线图随实测结果调整；任何阶段的完成状态以证据为准，不以计划为准。
 
@@ -512,7 +513,7 @@ node -c src/boardbringup/eda/bridge/read_board.js
 node -c src/boardbringup/studio/static/app.js
 node -c extensions/lceda-pro-entry/dist/index.js
 
-# 3) 单元与契约测试（实测：Ran 326 tests ... OK，退出码 0）
+# 3) 单元与契约测试（实测：Ran 330 tests ... OK，退出码 0）
 python -m unittest discover -s tests
 python -m unittest tests.contract.test_studio_server -v          # 29 项：CLI 复用隔离、停机守卫与 HTTP/安全合约
 python -m unittest tests.contract.test_lceda_cli_adapter -v      # 44 项：含单文件 .eprj2 会话探测与 DRC 矛盾态拦截
