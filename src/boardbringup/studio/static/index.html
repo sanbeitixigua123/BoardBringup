@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>BoardBringup Studio · 本地投板与回板工作台</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="is-unauthenticated">
+<div class="chrome-top">
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">BB</span>
+    <span class="brand-name">BoardBringup Studio</span>
+    <span class="brand-tag">本地离线 · 源工程只读</span>
+  </div>
+  <div class="topbar-actions">
+    <span id="doctor-badge" class="badge badge-wait">正在检测 lceda-pro…</span>
+    <span class="workspace-chip" title="输出工作区">
+      <span class="workspace-label">输出</span>
+      <span id="workspace-path" class="workspace-path">尚未载入</span>
+      <button id="workspace-change" class="btn btn-ghost btn-chip" type="button">更换</button>
+    </span>
+    <button id="shutdown" class="btn btn-danger btn-chip" type="button">安全退出</button>
+  </div>
+</header>
+<div class="chrome-nav">
+  <div class="tabs" role="tablist" aria-label="投板与回板阶段">
+    <button id="tab-project" class="tab" type="button" role="tab" aria-selected="true" tabindex="0">1. 工程与体检</button>
+    <button id="tab-dft" class="tab" type="button" role="tab" aria-selected="false" tabindex="-1">2. 投板前 · DFT 画布与交付</button>
+    <button id="tab-spec" class="tab" type="button" role="tab" aria-selected="false" tabindex="-1">3. 回板后 · 规格与排障工作台</button>
+  </div>
+  <p id="status" class="status" role="status">正在验证本机工作台凭据…</p>
+</div>
+</div>
+
+<main class="layout">
+  <section id="step-1" class="tab-panel" role="tabpanel" aria-labelledby="tab-project">
+    <div class="panel-inner">
+      <div class="choose-grid">
+        <div class="field-group">
+          <h2 class="group-title">工程来源</h2>
+          <div class="eda-sessions">
+            <div class="eda-sessions-head">
+              <h3>嘉立创 EDA 中已打开的工程</h3>
+              <button id="refresh-eda-sessions" class="btn btn-ghost btn-chip" type="button">刷新检测</button>
+            </div>
+            <p id="eda-hint" class="hint"></p>
+            <div id="eda-sessions-list" class="eda-session-list">
+              <p class="empty">尚未检测嘉立创 EDA 中已打开的工程。</p>
+            </div>
+          </div>
+          <div class="button-row">
+            <button id="pick-dir" class="btn" type="button">选择 .eprj3 工程文件夹</button>
+            <button id="pick-file" class="btn" type="button">选择 .eprj3/.eprj2 文件</button>
+          </div>
+          <div class="recent-row">
+            <label class="field field-inline">
+              <span>最近工程</span>
+              <select id="recent-projects">
+                <option value="">暂无最近工程</option>
+              </select>
+            </label>
+            <button id="open-recent" class="btn btn-ghost" type="button" disabled>打开最近工程</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <h2 class="group-title">内置样板与读取模式</h2>
+          <div id="sample-buttons" class="button-row"></div>
+
+          <fieldset class="mode-fieldset">
+            <legend>读取模式</legend>
+            <label>
+              <input type="radio" name="mode" value="auto" checked>
+              <span>自动：在线优先，失败回退离线</span>
+            </label>
+            <label>
+              <input type="radio" name="mode" value="online">
+              <span>在线：完整快照，允许写入</span>
+            </label>
+            <label>
+              <input type="radio" name="mode" value="offline">
+              <span>离线：仅只读分析，写入须在线模式</span>
+            </label>
+          </fieldset>
+
+          <button id="inspect-project" class="btn btn-primary" type="button" disabled>只读体检当前工程</button>
+          <p class="hint">离线仅支持只读分析；写入需要完整（full）快照。体检前后核对源工程 SHA256，保证零变动。</p>
+        </div>
+      </div>
+
+      <div id="project-summary" class="summary-card" hidden></div>
+    </div>
+  </section>
+
+  <section id="step-2" class="tab-panel" role="tabpanel" aria-labelledby="tab-dft" hidden="until-found">
+    <div class="panel-inner">
+      <div class="dft-layout">
+        <div class="board-column">
+          <div class="board-toolbar">
+            <div class="board-tools">
+              <div class="tool-group" role="group" aria-label="画布缩放">
+                <button id="board-zoom-in" class="btn btn-tool" type="button" title="放大">+</button>
+                <button id="board-zoom-out" class="btn btn-tool" type="button" title="缩小">−</button>
+                <button id="board-zoom-fit" class="btn btn-tool" type="button">适应窗口</button>
+              </div>
+              <div class="tool-group layer-toggles" role="group" aria-label="图层显示">
+                <label class="layer-toggle"><input type="checkbox" data-layer="TopLayer" checked><span>顶层铜</span></label>
+                <label class="layer-toggle"><input type="checkbox" data-layer="BottomLayer" checked><span>底层铜</span></label>
+                <label class="layer-toggle"><input type="checkbox" data-layer="Vias" checked><span>过孔</span></label>
+                <label class="layer-toggle"><input type="checkbox" data-layer="Refs" checked><span>器件位号</span></label>
+                <label class="layer-toggle"><input type="checkbox" data-layer="Pours" checked><span>覆铜区</span></label>
+              </div>
+              <span id="net-highlight-pill" class="net-pill" hidden>
+                <span class="net-pill-text">已高亮：<span id="net-highlight-name" class="mono">—</span></span>
+                <button id="net-highlight-clear" class="btn btn-tool" type="button">清除</button>
+              </span>
+            </div>
+            <p class="board-caption"><span id="board-caption" class="hint">请先完成第 1 步只读体检</span></p>
+          </div>
+
+          <div class="board-map-wrap">
+            <div id="board-map" class="board-map" tabindex="0" aria-label="交互式 PCB 板图">
+              <p class="empty">尚未载入板图快照。</p>
+            </div>
+            <p id="board-readout" class="board-readout" role="status" aria-live="polite">滚轮缩放 · 拖拽平移 · 点击带网络图元聚焦</p>
+          </div>
+
+          <ul class="legend" aria-label="板图图例">
+            <li><span class="legend-swatch swatch-top"></span>顶层铜（红）</li>
+            <li><span class="legend-swatch swatch-bottom"></span>底层铜（蓝）</li>
+            <li><span class="legend-swatch swatch-via"></span>过孔 / 通孔焊盘（金）</li>
+            <li><span class="legend-swatch swatch-l0"></span>L0 复用原生测试点</li>
+            <li><span class="legend-swatch swatch-l1"></span>L1 裸露可探测焊盘</li>
+            <li><span class="legend-swatch swatch-l3"></span>L3 同层拟补测试点</li>
+            <li><span class="legend-swatch swatch-l4"></span>L4 短支路拟补测试点 + 丝印</li>
+            <li><span class="legend-swatch swatch-refused"></span>拒写网络</li>
+          </ul>
+          <div id="board-counts" class="board-counts"></div>
+        </div>
+
+        <div class="controls-column">
+          <div class="controls-head">
+            <h2 class="group-title">规划策略</h2>
+            <div class="preset-row">
+              <button id="preset-all-default" class="btn btn-preset" type="button">全部默认（优先复用）</button>
+              <button id="preset-power-test" class="btn btn-preset btn-preset-accent" type="button">仅电源轨补原生 TEST（推荐打样前）</button>
+            </div>
+          </div>
+
+          <fieldset id="level-fieldset" class="level-fieldset">
+            <legend>允许的策略等级</legend>
+            <label><input type="checkbox" value="L0" checked> <span>L0 复用原生 TEST</span></label>
+            <label><input type="checkbox" value="L1" checked> <span>L1 复用裸露焊盘</span></label>
+            <label><input type="checkbox" value="L3" checked> <span>L3 同层补原生 TEST</span></label>
+            <label><input type="checkbox" value="L4" checked> <span>L4 短直线支路 + 丝印</span></label>
+          </fieldset>
+
+          <label class="field">
+            <span>网络筛选（留空 = 全部网络）</span>
+            <select id="net-filter" multiple size="5"></select>
+          </label>
+
+          <label class="check">
+            <input type="checkbox" id="prefer-reuse" checked>
+            <span>优先复用已有焊盘</span>
+          </label>
+
+          <button id="plan-generate" class="btn btn-primary" type="button" disabled>生成 / 刷新 DFT 规划</button>
+
+          <div id="plan-summary" class="meta-box" hidden></div>
+
+          <h2 class="section-title">逐网络决策</h2>
+          <div class="decision-filter-bar" role="group" aria-label="逐网络决策筛选">
+            <div class="chip-row" role="group" aria-label="决策分类">
+              <button class="chip" type="button" data-decision-filter="all" aria-pressed="true">全部</button>
+              <button class="chip" type="button" data-decision-filter="power" aria-pressed="false">电源轨</button>
+              <button class="chip" type="button" data-decision-filter="write" aria-pressed="false">需补点(L3/L4)</button>
+              <button class="chip" type="button" data-decision-filter="reuse" aria-pressed="false">仅复用(L0/L1)</button>
+            </div>
+            <label class="decision-search">
+              <span class="visually-hidden">搜索网络名</span>
+              <input id="decision-search" type="search" placeholder="搜索网络名…" autocomplete="off">
+            </label>
+            <span id="decision-filter-count" class="hint"></span>
+          </div>
+          <div id="decision-table" class="table-wrap decision-table-wrap">
+            <p class="empty">尚未生成规划。</p>
+          </div>
+
+          <h2 class="section-title">拒写原因（中文解释）</h2>
+          <div id="refusal-list" class="refusal-list">
+            <p class="empty">尚未生成规划。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="approval-area">
+        <div class="approval-info">
+          <h2 class="group-title">所见即所批 · 确认并交付</h2>
+          <p class="readonly-note">源工程只读：<span id="approval-source">未选择</span></p>
+          <div class="approval-form">
+            <p class="meta-line">输出目录：<span id="approval-workspace">未载入</span></p>
+            <label class="field field-inline">
+              <span>输出工程名</span>
+              <input id="output-name" type="text" value="boardbringup-dft" maxlength="80" autocomplete="off">
+            </label>
+          </div>
+          <details class="audit-collapse">
+            <summary>快照与审计指纹（只读绑定校验）</summary>
+            <p class="meta-line">plan_id：<code id="plan-id">—</code></p>
+            <p class="meta-line">canonical_plan_hash：<code id="plan-hash">—</code></p>
+            <p class="meta-line">快照 ID：<code id="approval-snapshot">—</code></p>
+          </details>
+          <p id="apply-hint" class="hint">只要当前快照为完整（full）、确有需要写入的图元且规划已获批准，即可交付。</p>
+          <button id="plan-apply" class="btn btn-primary" type="button" disabled>在独立副本补点并验证</button>
+        </div>
+      </div>
+
+      <div id="job-panel" class="job-panel" hidden>
+        <div class="job-head">
+          <h2 class="group-title">异步任务门禁</h2>
+          <p class="job-line">
+            <span id="job-status" class="badge badge-wait">—</span>
+            <span id="job-id" class="hint"></span>
+          </p>
+        </div>
+        <div id="gate-grid" class="gate-grid"></div>
+        <details class="job-events-collapse" open>
+          <summary>事件日志</summary>
+          <ol id="job-events" class="event-log"></ol>
+        </details>
+        <div id="delivery-actions" class="button-row" hidden>
+          <button id="artifact-reveal" class="btn" type="button">在资源管理器定位副本</button>
+          <button id="artifact-new-project" class="btn btn-primary" type="button">使用该交付副本建立回板工作台</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="step-3" class="tab-panel" role="tabpanel" aria-labelledby="tab-spec" hidden="until-found">
+    <div class="panel-inner">
+      <div class="spec-toolbar">
+        <button id="spec-infer" class="btn btn-primary" type="button" disabled>自动推断 Spec 草稿</button>
+        <span id="spec-status" class="badge badge-idle">未生成</span>
+        <span id="spec-meta" class="hint"></span>
+      </div>
+
+      <div id="unresolved-box" class="unresolved" hidden></div>
+
+      <div id="rails-wrap" class="table-wrap rails-wrap" hidden>
+        <table class="rails-table">
+          <thead>
+            <tr>
+              <th>网络名</th>
+              <th>角色</th>
+              <th>标称电压 V</th>
+              <th>容差 %</th>
+              <th>断电最小阻值 Ω</th>
+              <th>参考地</th>
+              <th>纳入检查</th>
+              <th>排除原因</th>
+            </tr>
+          </thead>
+          <tbody id="rails-body"></tbody>
+        </table>
+      </div>
+      <p class="hint">断电最小阻值默认使用 50Ω 参考值，仅作安全护栏；请逐行核对后再确认。</p>
+
+      <div class="confirm-row">
+        <label class="check">
+          <input type="checkbox" id="ack-defaults">
+          <span>我已核对所有电源轨、参考地及默认 50Ω 断电安全参考值</span>
+        </label>
+        <button id="spec-confirm" class="btn btn-primary" type="button" disabled>确认生效 Spec</button>
+      </div>
+
+      <div class="workbench-area">
+        <div class="workbench-head">
+          <h2 class="group-title">离线工作台</h2>
+          <button id="workbench-export" class="btn" type="button" disabled>导出离线 HTML 工作台</button>
+        </div>
+        <div id="workbench-result" hidden>
+          <p id="workbench-note" class="hint"></p>
+          <div class="button-row">
+            <button id="workbench-reveal" class="btn" type="button">定位 HTML 文件</button>
+            <button id="workbench-preview" class="btn" type="button">在下方隔离预览</button>
+            <button id="workbench-download" class="btn" type="button">下载离线 HTML</button>
+          </div>
+          <div id="workbench-frame-host" class="preview-host" hidden></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<svg id="svg-namespace" class="svg-namespace" aria-hidden="true" focusable="false"></svg>
+
+<footer class="footer">
+  <span>BoardBringup · 本地安全会话</span>
+  <span>所有网络与板名均以纯文本写入页面，不使用动态 HTML 拼接。</span>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

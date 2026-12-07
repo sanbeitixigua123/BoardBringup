@@ -18,4 +18,4 @@ boardbringup = "boardbringup.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-boardbringup = ["eda/bridge/*.js"]
+boardbringup = ["eda/bridge/*.js", "studio/static/*"]

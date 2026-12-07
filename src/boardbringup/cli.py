@@ -27,98 +27,24 @@ from boardbringup.llm.client import OpenAICompatibleLLMClient
 from boardbringup.workbench import write_workbench_html
 
 
-@runtime_checkable
-class _OfflineRead(Protocol):
-    def __call__(self, project: Path, selector: BoardSelector) -> RawBoard: ...
-
-
-class _CleanupError(RuntimeError):
-    """Cleanup/source integrity failures must never be hidden by mode fallback."""
+from boardbringup.application.inspection import (
+    CleanupError as _CleanupError, read_offline_project, read_online_project, inspect_project,
+)
 
 
 def _read_offline(path: Path, selector: BoardSelector) -> RawBoard:
-    """Step 3 extension contract: eda.offline.read_project(path, selector)."""
-
-    try:
-        module = importlib.import_module("boardbringup.eda.offline")
-    except ModuleNotFoundError as error:
-        if error.name != "boardbringup.eda.offline":
-            raise RuntimeError(f"Offline reader dependency is missing: {error.name}") from error
-        raise RuntimeError(
-            "Offline .eprj2/.eprj3 inspection is not available yet; "
-            "use --mode online with lceda-pro installed"
-        ) from error
-    reader: object = getattr(module, "read_project", None)
-    if not isinstance(reader, _OfflineRead):
-        raise RuntimeError("Offline adapter must expose read_project(project, selector) -> RawBoard")
-    raw = reader(path, selector)
-    if not isinstance(raw, RawBoard):
-        raise TypeError("Offline reader must return a validated RawBoard")
-    if raw.source_kind not in ("offline_eprj2", "offline_eprj3"):
-        raise ValueError("Offline reader returned a non-offline source_kind")
-    if selector.pcb_uuid is not None and raw.pcb_uuid != selector.pcb_uuid:
-        raise ValueError("Offline reader returned a different PCB UUID")
-    if selector.board_name is not None and raw.board_name != selector.board_name:
-        raise ValueError("Offline reader returned a different board name")
-    return raw
+    return read_offline_project(path, selector)
 
 
 def _read_online(path: Path, selector: BoardSelector, backend: LcedaCliBackend) -> RawBoard:
-    project, cleanup = stage_readonly_copy(path, selector)
-    session: EditorSession | None = None
-    raw: RawBoard | None = None
-    failure: Exception | None = None
-    cleanup_errors: list[str] = []
-    try:
-        session = backend.open(project, writable=False)
-        raw = backend.read_board(session)
-    except Exception as error:
-        failure = error
-    finally:
-        try:
-            if session is not None:
-                backend.close_destroy(session)
-        except Exception as error:
-            cleanup_errors.append(f"Session cleanup failed: {error}")
-        finally:
-            try:
-                cleanup()
-            except Exception as error:
-                cleanup_errors.append(f"Staging cleanup/source verification failed: {error}")
-    if cleanup_errors:
-        if failure is not None:
-            cleanup_errors.insert(0, f"Inspection failed: {failure}")
-        raise _CleanupError("; ".join(cleanup_errors)) from failure
-    if failure is not None:
-        raise failure
-    if raw is None:
-        raise RuntimeError("Online inspection did not return a board snapshot")
-    return raw
+    return read_online_project(path, selector, backend)
 
 
 def _inspect(path: Path, selector: BoardSelector, mode: str) -> CircuitIR:
-    if mode == "offline":
-        return normalize_raw_board(_read_offline(path, selector))
-    backend = LcedaCliBackend()
-    if mode == "online":
-        return normalize_raw_board(_read_online(path, selector, backend))
-    if backend.executable is None:
-        return normalize_raw_board(_read_offline(path, selector))
-    try:
-        return normalize_raw_board(_read_online(path, selector, backend))
-    except _CleanupError:
-        raise
-    except (RuntimeError, ValueError, OSError) as online_error:
-        try:
-            raw = _read_offline(path, selector)
-        except (RuntimeError, ValueError, OSError, TypeError) as offline_error:
-            raise RuntimeError(
-                f"Online inspection failed: {online_error}; offline fallback failed: {offline_error}"
-            ) from offline_error
-        warning = f"Auto mode used offline after online inspection failed: {online_error}"
-        payload = raw.model_dump()
-        payload["warnings"] = (*raw.warnings, warning)
-        return normalize_raw_board(RawBoard.model_validate(payload))
+    if mode not in ("auto", "online", "offline"):
+        raise ValueError(f"Unknown inspection mode: {mode}")
+    # Keep the CLI's backend symbol patchable for existing integrations and tests.
+    return inspect_project(path, selector, mode, backend=LcedaCliBackend()).ir
 
 
 def _doctor() -> DoctorReport:
@@ -388,6 +314,23 @@ def main(argv: list[str] | None = None) -> int:
     _add_dft_commands(dft)
     diagnose = commands.add_parser("diagnose", help="Evaluate the bring-up state for a project or CircuitIR")
     _add_bringup_arguments(diagnose)
+    ui = commands.add_parser("ui", help="Start the local Web Studio")
+    ui.add_argument("--port", type=int, default=0)
+    ui.add_argument("--no-browser", action="store_true")
+    ui.add_argument("--project", type=Path)
+    ui.add_argument("--workspace", type=Path)
+    ui.add_argument("--action", "--launch-action", choices=("open", "dft", "workbench"), default="open")
+    ui.add_argument("--launch-project")
+    ui.add_argument("--launch-uuid")
+    launch = commands.add_parser("launch", help="Open Studio through its per-user launch protocol")
+    launch.add_argument("--uri", required=True)
+    launch.add_argument("--dry-run", action="store_true")
+    launch.add_argument("--json", action="store_true")
+    install = commands.add_parser("install-eext", help="Build the EDA entry extension and register its protocol")
+    install.add_argument("--no-reveal", action="store_true")
+    install.add_argument("--out", type=Path)
+    install.add_argument("--skip-protocol", action="store_true")
+    install.add_argument("--json", action="store_true")
     workbench = commands.add_parser("workbench", help="Build an offline board workbench")
     workbench_commands = workbench.add_subparsers(dest="workbench_command", required=True)
     export = workbench_commands.add_parser("export", help="Write a self-contained HTML workbench")
@@ -420,6 +363,55 @@ def main(argv: list[str] | None = None) -> int:
             return _run_bringup(options)
         if options.command == "workbench":
             return _run_bringup(options, export=True)
+        if options.command == "launch":
+            from boardbringup.studio.launcher import launch_from_uri
+
+            result = launch_from_uri(options.uri, dry_run=options.dry_run, public_result=True)
+            print(json.dumps(result, ensure_ascii=False, indent=2) if options.json
+                  else f"BoardBringup launch: {result['mode']} ({result['action']})")
+            return 0
+        if options.command == "install-eext":
+            from boardbringup.studio.launcher import format_install_result, install_eext
+
+            result = install_eext(out=options.out, no_reveal=options.no_reveal,
+                                  skip_protocol=options.skip_protocol)
+            print(format_install_result(result, as_json=options.json))
+            return 0
+        if options.command == "ui":
+            from boardbringup.studio import StudioServer
+            from boardbringup.studio.desktop import DesktopAdapter
+            from boardbringup.studio.launcher import LaunchRequest, probe_and_launch_existing
+
+            request = LaunchRequest(action=options.action, project=options.launch_project, uuid=options.launch_uuid)
+            if (not options.no_browser and options.port == 0
+                    and options.project is None and options.workspace is None):
+                existing_url = probe_and_launch_existing(request)
+                if existing_url is not None:
+                    if not DesktopAdapter().open_browser(existing_url):
+                        raise RuntimeError("Could not open the existing Studio browser tab")
+                    print("BoardBringup Studio 已复用", flush=True)
+                    return 0
+            server = StudioServer(port=options.port, project=options.project,
+                                  workspace_dir=options.workspace, write_runtime=True)
+            try:
+                server.start()
+                launch_url = (server.build_launch_url(request.action, request.project, request.uuid)
+                              if request.action != "open" or request.project or request.uuid
+                              else server.bootstrap_url)
+                if options.no_browser:
+                    print(f"BoardBringup Studio: {launch_url}", flush=True)
+                else:
+                    if server.desktop.open_browser(launch_url):
+                        print(f"BoardBringup Studio 已启动: {server.url}", flush=True)
+                    else:
+                        print(f"BoardBringup Studio: {launch_url}", flush=True)
+                        print("未能自动拉起默认浏览器，请复制上方地址手动在浏览器中打开。", flush=True)
+                server.wait()
+            except KeyboardInterrupt:
+                return 0
+            finally:
+                server.shutdown()
+            return 0
         path = options.project_path.expanduser().resolve(strict=True)
         if options.out is not None:
             _validate_output_path(_resolve_staging_source(path), options.out)
