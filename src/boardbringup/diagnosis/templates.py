@@ -1,4 +1,4 @@
-﻿"""Declarative bring-up checks bound to circuit nets, components and evidence."""
+"""Declarative bring-up checks bound to circuit nets, components and evidence."""
 
 from __future__ import annotations
 
@@ -99,14 +99,22 @@ def _connected_nets(ir: CircuitIR, component: IrComponent) -> frozenset[str]:
     )
 
 
-def _discover_component(ir: CircuitIR, component: IrComponent, spec: BringupSpec | None) -> ComponentSpec | None:
+def _component_template(component: IrComponent) -> _ComponentTemplate | None:
     role, value = _norm(component.role or ""), _norm(component.value)
-    template = next((key for key, hints in _PART_HINTS.items() if role in hints or value in hints
-                     or any(value.startswith(part) for part in hints if any(c.isdigit() for c in part))), None)
+    return next((key for key, hints in _PART_HINTS.items() if role in hints or value in hints
+                 or any(value.startswith(part) for part in hints if any(c.isdigit() for c in part))), None)
+
+
+def _discover_component(ir: CircuitIR, component: IrComponent, spec: BringupSpec | None) -> ComponentSpec | None:
+    template = _component_template(component)
     if template is None:
         return None
     connected = _connected_nets(ir, component)
     grounds = _ground_names(ir, spec)
+    candidates = grounds if len(grounds) == 1 else tuple(name for name in grounds if name in connected)
+    if len(candidates) != 1:
+        return None
+    selected_ground = candidates[0]
 
     def terminal(function: str) -> str | None:
         matches = [net.name for net in ir.nets if net.name in connected and net.name not in grounds
@@ -120,7 +128,7 @@ def _discover_component(ir: CircuitIR, component: IrComponent, spec: BringupSpec
         output = feedback or output
     return ComponentSpec(
         ref=component.reference, template=template, input_net=terminal("input"), output_net=output,
-        ground_net=next((name for name in grounds if name in connected), ""),
+        ground_net=selected_ground,
         enable_net=enable, feedback_net=feedback, switch_net=terminal("switch"),
         expected_voltage_v=_nominal(output) if output is not None else None,
     )
@@ -346,9 +354,10 @@ class _RailProvider:
             role = _norm(rail.role)
             is_input = role in {"INPUT", "POWERINPUT"} or _net_function(known[rail.net_name]) == "input"
             suffix = "input_supply" if is_input else "output"
-            checks = [_window(suffix, rail.net_name, ground, rail.nominal_voltage_v, rail.tolerance_pct)]
+            rail_ground = rail.ground_net if rail.ground_net in grounds else ground
+            checks = [_window(suffix, rail.net_name, rail_ground, rail.nominal_voltage_v, rail.tolerance_pct)]
             if ground is not None and role in {"POWER", "INPUT", "OUTPUT", "SUPPLY", "POWERINPUT", "RAIL"}:
-                checks.insert(0, _Check("resistance_to_ground", "resistance", rail.net_name, ground,
+                checks.insert(0, _Check("resistance_to_ground", "resistance", rail.net_name, rail_ground,
                                        rail.min_gnd_resistance_ohm))
             for check in checks:
                 rule = _make_rule(ir, self.provider_id, domain, check)

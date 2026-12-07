@@ -1,4 +1,4 @@
-﻿"""Configuration and snapshot-bound measurement input for board bring-up."""
+"""Configuration and snapshot-bound measurement input for board bring-up."""
 
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ class RailSpec(FrozenModel):
     min_gnd_resistance_ohm: float = Field(default=50.0, gt=0)
     stage_id: str | None = None
     role: str = "power"
+    ground_net: str | None = None
 
 
 class BringupSpec(FrozenModel):

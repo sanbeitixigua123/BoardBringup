@@ -831,6 +831,51 @@ class PlanDftTest(unittest.TestCase):
             report.warnings,
         )
 
+    def test_net_selection_counts_pad_bindings_when_net_pad_ids_are_empty(self) -> None:
+        ir = _board(
+            nets=(
+                RawNet(name="VIN", id="net-vin", pad_ids=()),
+                RawNet(name="GND", id="net-gnd", pad_ids=()),
+                RawNet(name="SINGLE", id="net-single", pad_ids=()),
+            ),
+            pads=(
+                RawPad(
+                    id="V1", net="VIN", layer="TopLayer", x=100.0, y=100.0,
+                    width=60.0, height=60.0, exposed=True,
+                ),
+                RawPad(
+                    id="V2", net="VIN", layer="TopLayer", x=200.0, y=100.0,
+                    width=60.0, height=60.0, exposed=True,
+                ),
+                RawPad(
+                    id="G1", net="GND", layer="TopLayer", x=100.0, y=300.0,
+                    width=60.0, height=60.0, exposed=True,
+                ),
+                RawPad(
+                    id="G2", net="GND", layer="TopLayer", x=200.0, y=300.0,
+                    width=60.0, height=60.0, exposed=True,
+                ),
+                RawPad(
+                    id="S1", net="SINGLE", layer="TopLayer", x=300.0, y=300.0,
+                    width=60.0, height=60.0, exposed=True,
+                ),
+            ),
+        )
+        self.assertTrue(all(net.pad_ids == () for net in ir.nets))
+
+        report = plan_dft(ir)
+        self.assertEqual(report.selected_nets, ("VIN", "GND"))
+        self.assertNotIn("SINGLE", report.selected_nets)
+        self.assertEqual(report.refusals, ())
+        decisions = {decision.net.name: decision for decision in report.decisions}
+        self.assertEqual(set(decisions), {"VIN", "GND"})
+        self.assertTrue(all(
+            decision.selected_level == "L1" and decision.action == "reuse_l1"
+            and not decision.requires_write
+            for decision in decisions.values()
+        ))
+        self.assertIsNone(report.write_plan)
+
     def test_ratlines_refuse_new_writes(self) -> None:
         ir = _board(
             nets=(RawNet(name="SIG", id="net-sig"),),

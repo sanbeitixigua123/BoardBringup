@@ -199,7 +199,14 @@ def plan_dft(
     if len(nets_by_name) != len(ir.nets):
         raise ValueError("Snapshot contains ambiguous network names")
     if net_names is None:
-        selected = tuple(net.name for net in sorted(ir.nets, key=_net_priority) if len(net.pad_ids) >= 2)
+        pad_counts: dict[str, int] = {}
+        for pad in ir.pads:
+            if pad.net:
+                pad_counts[pad.net] = pad_counts.get(pad.net, 0) + 1
+        selected = tuple(
+            net.name for net in sorted(ir.nets, key=_net_priority)
+            if max(len(net.pad_ids), pad_counts.get(net.name, 0)) >= 2
+        )
     else:
         if isinstance(net_names, str):
             raise ValueError("net_names must be a sequence of network names")

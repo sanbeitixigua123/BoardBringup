@@ -1,4 +1,4 @@
-﻿"""Evaluate current board observations and choose one safe next measurement."""
+"""Evaluate current board observations and choose one safe next measurement."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from boardbringup.llm.ports import Decision, LLMClient
 from .ports import ConstraintRule, DiagnosisReport, FaultDomain, MeasurementOption, Observation, RuleProviderRegistry
 from .soldering import SolderingPlan, build_soldering_plan
 from .spec import BringupSpec
+from .spec_document import SpecDocument, validate_confirmed_spec
 from .templates import _domain_ids, _ground_names, _grounded, build_fault_domains, default_rule_provider_registry
 
 _POWEROFF = frozenset({"resistance", "continuity"})
@@ -59,6 +60,9 @@ class BringupState(FrozenModel):
     board_name: str
     power_safe_to_energize: bool
     safety_gate_reason: str
+    spec_confirmed: bool = True
+    spec_status: Literal["legacy_spec", "draft", "confirmed", "stale"] = "legacy_spec"
+    spec_gate_reasons: tuple[str, ...] = ()
     completed_stages: tuple[str, ...] = ()
     soldering_plan: SolderingPlan
     fault_domains: tuple[FaultDomainState, ...] = ()
@@ -299,10 +303,19 @@ def _information_gain(measurement: _Measurement, domains: Sequence[FaultDomainSt
 
 
 def diagnose_board(
-    ir: CircuitIR, *, spec: BringupSpec | None = None, observations: Sequence[Observation] = (),
+    ir: CircuitIR, *, spec: BringupSpec | None = None, spec_document: SpecDocument | None = None,
+    observations: Sequence[Observation] = (),
     completed_stages: Sequence[str] = (), registry: RuleProviderRegistry | None = None,
     llm_client: LLMClient | None = None,
 ) -> BringupState:
+    spec_gate_reasons: tuple[str, ...] = ()
+    spec_status: Literal["legacy_spec", "draft", "confirmed", "stale"] = "legacy_spec"
+    if spec_document is not None:
+        spec = spec_document.spec
+        spec_valid, spec_gate_reasons = validate_confirmed_spec(spec_document, ir)
+        spec_status = "confirmed" if spec_valid else spec_document.status
+    else:
+        spec_valid = True
     known_components = {component.id for component in ir.components}
     known_nets = {net.name for net in ir.nets}
     known_evidence = set(ir.evidence_ids)
@@ -338,7 +351,7 @@ def diagnose_board(
                     for item in sorted(item for item in invalid_ids if item is not None))
     safety_checks = tuple(rule for rule in active if rule.kind in _POWEROFF)
     pending = sum(results[rule.rule_id].passed is not True for rule in safety_checks)
-    safe = bool(safety_checks) and pending == 0 and not unknown_stages and not incomplete_prereqs
+    safe = bool(safety_checks) and pending == 0 and not unknown_stages and not incomplete_prereqs and spec_valid
     if incomplete_prereqs:
         warnings.append(f"Incomplete prerequisite soldering stages: {', '.join(incomplete_prereqs)}")
         gate_reason = "Complete prerequisite soldering stages and pass their power-off checks before energizing."
@@ -351,10 +364,14 @@ def diagnose_board(
     else:
         gate_reason = "All active power-off checks have passing observations."
 
+    if not spec_valid:
+        gate_reason = "Spec is not confirmed for this circuit snapshot: " + "; ".join(spec_gate_reasons)
     domains = build_fault_domains(ir, active, spec)
     domain_states = _domain_states(domains, measurements, results)
     ranked = [(measurement, _information_gain(measurement, domain_states)) for measurement in measurements
               if any(not results[rule.rule_id].observed for rule in measurement.rules)]
+    if not spec_valid:
+        ranked = [(measurement, gain) for measurement, gain in ranked if not measurement.option.requires_power]
     ranked.sort(key=lambda pair: (pair[0].option.requires_power and not safe, -round(pair[1], 12),
                                   pair[0].priority, pair[0].option.net_names, pair[0].option.option_id))
     options = tuple(measurement.option for measurement, _ in ranked)
@@ -395,7 +412,9 @@ def diagnose_board(
     )
     return BringupState(
         snapshot_id=ir.snapshot_id, board_name=(spec.board_name if spec is not None else "") or ir.board_name,
-        power_safe_to_energize=safe, safety_gate_reason=gate_reason, completed_stages=plan.completed_stages,
+        power_safe_to_energize=safe, safety_gate_reason=gate_reason,
+        spec_confirmed=spec_valid, spec_status=spec_status, spec_gate_reasons=spec_gate_reasons,
+        completed_stages=plan.completed_stages,
         soldering_plan=plan, fault_domains=domain_states, rules=active, observations=bound_observations,
         options=options, recommended_option=recommendation, llm_decision=decision, warnings=tuple(warnings),
         report=report,

@@ -33,6 +33,7 @@ JsonValue: TypeAlias = (
     str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 )
 _BRIDGE = Path(__file__).parent / "bridge" / "read_board.js"
+_PROBE_USER_PROJECT_BRIDGE = Path(__file__).parent / "bridge" / "probe_user_project.js"
 _MAX_PRIMITIVE_ARGS_LENGTH = 8000
 _PrimitiveRequest = TypeVar("_PrimitiveRequest", ValidatedWritePlan, WriteReceipt)
 
@@ -264,10 +265,73 @@ def _is_link(path: Path) -> bool:
 
     if path.is_symlink():
         return True
-    if os.name == "nt" and path.exists():
-        attributes = path.stat(follow_symlinks=False).st_file_attributes
-        return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-    return False
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _resolve_session_path(path: Path) -> Path | None:
+    candidate = path.absolute()
+    if not candidate.is_absolute():
+        raise ValueError("EDA session path cannot be made absolute")
+    for node in (*reversed(candidate.parents), candidate):
+        if _is_link(node):
+            raise ValueError("EDA session path contains a symlink or reparse point")
+    if not candidate.exists():
+        return None
+    resolved = candidate.resolve(strict=True)
+    if _is_link(resolved):
+        raise ValueError("EDA session path resolves to a symlink or reparse point")
+    return resolved
+
+
+def _session_project_parts(raw_name: str) -> tuple[str, ...]:
+    if not raw_name:
+        return ()
+    parts = tuple(re.split(r"[/\\]", raw_name.lstrip("/\\")))
+    for part in parts:
+        device = part.partition(".")[0].rstrip(" ")
+        if (not part or part in (".", "..") or part.endswith((" ", "."))
+                or re.search(r'[<>:"|?*\x00-\x1f\x7f]', part)
+                or re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]",
+                                device, re.IGNORECASE)):
+            raise ValueError("EDA project name contains an unsafe path segment")
+    return parts
+
+
+def _local_session_project(team_raw: JsonValue, parts: tuple[str, ...]) -> Path | None:
+    if (not parts or not isinstance(team_raw, str) or not team_raw.strip()
+            or re.search(r'[<>"|?*\x00-\x1f\x7f]', team_raw)
+            or team_raw.replace("\\", "/").startswith("//")):
+        return None
+    team_path = Path(team_raw)
+    if any(":" in part for part in team_path.parts if part != team_path.anchor):
+        return None
+    team_root = _resolve_session_path(team_path)
+    if team_root is None or not team_root.is_dir():
+        return None
+    candidates = [team_root.joinpath(*parts)]
+    if not parts[-1].lower().endswith((".eprj3", ".eprj2")):
+        candidates.append(team_root.joinpath(*parts[:-1], f"{parts[-1]}.eprj3"))
+        candidates.append(team_root.joinpath(*parts[:-1], f"{parts[-1]}.eprj2"))
+    for candidate in candidates:
+        resolved = _resolve_session_path(candidate)
+        if resolved is None:
+            continue
+        if not resolved.is_relative_to(team_root):
+            raise ValueError("EDA project path escapes its local team directory")
+        if resolved.is_file() and resolved.suffix.lower() in (".eprj3", ".eprj2"):
+            return resolved
+        if resolved.is_dir() and any(
+            child.suffix.lower() == ".eprj3" and not _is_link(child) and child.is_file()
+            for child in resolved.iterdir()
+        ):
+            return resolved
+    return None
 
 
 def _resolve_staging_source(original: Path) -> Path:
@@ -507,6 +571,77 @@ class LcedaCliBackend:
 
     def session_list(self) -> dict[str, JsonValue]:
         return self._command(["session", "list"])
+
+    def list_user_sessions(self) -> list[dict[str, object]]:
+        """Describe live GUI projects through read-only session and project queries."""
+        if self.executable is None:
+            return []
+        value = self.session_list().get("value")
+        if not isinstance(value, list):
+            raise LcedaCliError("session list returned a non-list value")
+        sessions: list[dict[str, object]] = []
+        for item in value:
+            if not isinstance(item, dict) or item.get("status") != "alive" or item.get("origin") != "user":
+                continue
+            path = item.get("path")
+            session_id = item.get("sessionId") or item.get("session_id") or item.get("id")
+            if not isinstance(session_id, str) or not session_id:
+                continue
+            if path is not None and not isinstance(path, str):
+                continue
+            raw_title = item.get("title")
+            title = raw_title.strip() if isinstance(raw_title, str) else ""
+            try:
+                if path and path.strip():
+                    candidate = Path(path)
+                    resolved = _resolve_session_path(candidate)
+                    if resolved is None:
+                        continue
+                    name, project_uuid = candidate.name, ""
+                else:
+                    if not _PROBE_USER_PROJECT_BRIDGE.is_file():
+                        continue
+                    info = self._command([
+                        "invoke", "--session", session_id, "--ext-uuid", "eda",
+                        "--code-file", str(_PROBE_USER_PROJECT_BRIDGE), "--timeout", "10000",
+                    ]).get("value")
+                    if not isinstance(info, dict):
+                        continue
+                    uuid = info.get("uuid")
+                    project_uuid = uuid if isinstance(uuid, str) else ""
+                    friendly = info.get("friendlyName")
+                    friendly_name = friendly.strip() if isinstance(friendly, str) else ""
+                    raw_name = info.get("name")
+                    raw_name = raw_name if isinstance(raw_name, str) else ""
+                    display_name = (
+                        friendly_name or re.sub(r"^[\s/\\]+|[\s/\\]+$", "", raw_name)
+                        or title or "未命名工程"
+                    )
+                    parts = _session_project_parts(raw_name)
+                    resolved = _local_session_project(info.get("teamUuid"), parts)
+                    name = resolved.name if resolved is not None else display_name
+                    title = title or display_name
+                is_directory = resolved is not None and resolved.is_dir()
+                if resolved is not None and not is_directory and not resolved.is_file():
+                    continue
+            except (LcedaCliError, ValueError, OSError):
+                # An unavailable project or unsafe path must not affect other sessions.
+                continue
+            record: dict[str, object] = {
+                "session_id": session_id, "title": title or name, "name": name, "project_uuid": project_uuid,
+            }
+            if resolved is not None:
+                record.update({
+                    "path": str(resolved), "kind": "dir" if is_directory else "file",
+                    "storage": "local", "importable": True, "note": "",
+                })
+            else:
+                record.update({
+                    "path": "", "kind": "cloud", "storage": "cloud", "importable": False,
+                    "note": "当前为云端工程（无本地路径）；请在嘉立创 EDA 中导出或另存为本地 .eprj3/.eprj2 后选择导入。",
+                })
+            sessions.append(record)
+        return sessions
 
     def open(self, project: StagedProject, *, writable: bool = False) -> EditorSession:
         if project.source_path.resolve() == project.staged_path.resolve():

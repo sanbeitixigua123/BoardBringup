@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import stat
 import tempfile
@@ -41,7 +43,56 @@ class DftApplyResult(FrozenModel):
     verification: VerificationReport | None = None
     cleanup_warnings: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    output_snapshot_id: str | None = None
+    approved_plan_hash: str | None = None
 
+
+
+class PlanApproval(FrozenModel):
+    approval_id: str
+    source_sha256: str
+    snapshot_id: str
+    pcb_uuid: str | None = None
+    board_name: str | None = None
+    canonical_plan_hash: str
+    options_hash: str
+
+
+def _stable_hash(value: object) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def canonical_plan_hash(plan: DftPlanReport) -> str:
+    return _stable_hash(plan.model_dump(mode="json"))
+
+
+def canonical_options_hash(*, net_names: Sequence[str] | None,
+                           allowed_levels: tuple[StrategyLevel, ...], side: str,
+                           prefer_reuse: bool) -> str:
+    return _stable_hash({"net_names": tuple(net_names) if net_names is not None else (),
+                         "allowed_levels": list(allowed_levels), "side": side,
+                         "prefer_reuse": prefer_reuse})
+
+
+def create_plan_approval(*, source_sha256: str, plan: DftPlanReport,
+                         pcb_uuid: str | None = None, board_name: str | None = None,
+                         net_names: Sequence[str] | None = None,
+                         allowed_levels: tuple[StrategyLevel, ...] = ("L0", "L1", "L3", "L4"),
+                         side: str = "top", prefer_reuse: bool = True) -> PlanApproval:
+    plan_hash = canonical_plan_hash(plan)
+    options_hash = canonical_options_hash(net_names=net_names, allowed_levels=allowed_levels,
+                                         side=side, prefer_reuse=prefer_reuse)
+    binding = {"source_sha256": source_sha256, "snapshot_id": plan.snapshot_id,
+               "pcb_uuid": pcb_uuid, "board_name": board_name,
+               "canonical_plan_hash": plan_hash, "options_hash": options_hash}
+    approval_id = f"approval-{_stable_hash(binding)[:16]}"
+    return PlanApproval(approval_id=approval_id, **binding)
+
+
+class _ApprovalMismatch(ValueError):
+    pass
 
 def _is_link(path: Path) -> bool:
     try:
@@ -69,8 +120,8 @@ def validate_dft_output_path(source: Path, output: Path) -> Path:
 
 def _validate_delivery_target(source: Path, output: Path) -> Path:
     target = validate_dft_output_path(source, output)
-    if target.exists() and (source.is_dir() or not target.is_file()):
-        raise FileExistsError(f"Cannot atomically replace the project at {target}")
+    if target.exists():
+        raise FileExistsError(f"Cannot overwrite an existing project at {target}")
     for parent in target.parents:
         if parent.exists() and not parent.is_dir():
             raise NotADirectoryError(f"Output parent is not a directory: {parent}")
@@ -140,6 +191,7 @@ def run_dft_apply(
     side: Literal["top", "bottom", "either"] = "top", prefer_reuse: bool = True,
     config: DftGeometryConfig | None = None, drc_profile: DrcProfile | None = None,
     gate_pipeline: GatePipeline | None = None, stage_fn: StageCopy | None = None,
+    approval: PlanApproval | None = None,
 ) -> DftApplyResult:
     """Double-check the source fingerprint and commit via one same-volume rename."""
 
@@ -157,6 +209,7 @@ def run_dft_apply(
     target: Path | None = None
     output_sha256: str | None = None
     verified_sha256: str | None = None
+    reopened_ir = None
     plan = DftPlanReport(snapshot_id="", completeness="partial", selected_nets=(),
                          warnings=("No DFT plan was produced",))
     phase = "Preflight"
@@ -167,6 +220,17 @@ def run_dft_apply(
         source_root = _resolve_staging_source(source_path).resolve(strict=True)
         source_path = source_path.resolve(strict=True)
         initial_sha256 = source_sha256(source_root)
+        if approval is not None:
+            if initial_sha256 != approval.source_sha256:
+                errors.append("SOURCE_CHANGED: source SHA256 differs from the approved plan")
+                raise _ApprovalMismatch("source fingerprint mismatch")
+            actual_options_hash = canonical_options_hash(
+                net_names=net_names, allowed_levels=allowed_levels,
+                side=side, prefer_reuse=prefer_reuse,
+            )
+            if actual_options_hash != approval.options_hash:
+                errors.append("STALE_PLAN: options_hash differs from the approved plan")
+                raise _ApprovalMismatch("approved options mismatch")
         target = _validate_delivery_target(source_root, out_project)
         full_drc = DrcProfile()
         adapter = backend if backend is not None else LcedaCliBackend()
@@ -209,6 +273,19 @@ def run_dft_apply(
             baseline_ids = tuple(drc_violation_key(item) for item in baseline.violations)
             plan = plan_dft(ir, net_names=net_names, allowed_levels=allowed_levels, side=side,
                             prefer_reuse=prefer_reuse, config=config)
+            if approval is not None:
+                stale_reasons: list[str] = []
+                if ir.snapshot_id != approval.snapshot_id:
+                    stale_reasons.append("snapshot_id changed")
+                if approval.pcb_uuid is not None and ir.pcb_uuid != approval.pcb_uuid:
+                    stale_reasons.append("pcb_uuid changed")
+                if approval.board_name is not None and ir.board_name != approval.board_name:
+                    stale_reasons.append("board_name changed")
+                if canonical_plan_hash(plan) != approval.canonical_plan_hash:
+                    stale_reasons.append("canonical plan changed")
+                if stale_reasons:
+                    errors.append("STALE_PLAN: " + ", ".join(stale_reasons))
+                    raise _ApprovalMismatch("approved plan no longer matches")
             if plan.write_plan is not None:
                 write_plan = plan.write_plan
                 receipt = adapter.apply(write_session, write_plan)
@@ -277,19 +354,19 @@ def run_dft_apply(
                 _check_source(source_root, initial_sha256)
                 if _validate_delivery_target(source_root, out_project) != target:
                     raise ValueError("Output target changed before delivery")
-                if payload.is_dir():
-                    payload.rename(target)
-                else:
-                    payload.replace(target)
+                payload.rename(target)
                 status = "delivered"
                 output_sha256 = payload_sha256
                 # Publication has committed. A later read failure cannot undo it.
                 try:
                     output_sha256 = source_sha256(target)
-                    if output_sha256 != payload_sha256:
-                        warnings.append("Output SHA256 changed after delivery")
                 except (OSError, ValueError) as error:
                     warnings.append(f"Could not recheck delivered output SHA256: {error}")
+                else:
+                    if output_sha256 != payload_sha256:
+                        errors.append("Output SHA256 differs from the verified payload after delivery")
+    except _ApprovalMismatch:
+        pass
     except Exception as error:
         errors.append(f"{phase} failed: {type(error).__name__}: {error}")
     finally:
@@ -320,4 +397,6 @@ def run_dft_apply(
     return DftApplyResult(status=status, delivered=delivered, source_sha256=initial_sha256,
                           output_path=target if delivered else None, output_sha256=output_sha256,
                           plan=plan, receipt=receipt, verification=verification,
-                          cleanup_warnings=tuple(warnings), errors=tuple(errors))
+                          cleanup_warnings=tuple(warnings), errors=tuple(errors),
+                          output_snapshot_id=reopened_ir.snapshot_id if delivered and receipt is not None else None,
+                          approved_plan_hash=approval.canonical_plan_hash if delivered and approval is not None else None)

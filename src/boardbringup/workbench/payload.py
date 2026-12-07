@@ -35,6 +35,8 @@ _COMPONENT_KEYS = ("id", "reference", "value", "x", "y", "layer")
 _NET_KEYS = ("name", "role")
 _PAD_KEYS = ("id", "number", "net", "layer", "x", "y", "width", "height", "pad_type")
 _TRACK_KEYS = ("id", "net", "layer", "start", "end", "width")
+_VIA_KEYS = ("id", "net", "x", "y", "diameter", "hole_diameter")
+_POUR_KEYS = ("id", "net", "layer", "bounding_box")
 _REGION_KEYS = ("id", "kind", "layer", "points", "bounding_box")
 _TESTPOINT_KEYS = ("id", "pad_id", "net", "layer", "x", "y")
 _RULE_KEYS = (
@@ -149,6 +151,8 @@ def ir_payload(ir: CircuitIR) -> dict[str, JsonValue]:
         "nets": [_pick(_dump(net), _NET_KEYS) for net in ir.nets],
         "pads": [_pick(_dump(pad), _PAD_KEYS) for pad in ir.pads],
         "tracks": [_pick(_dump(track), _TRACK_KEYS) for track in ir.tracks],
+        "vias": [_pick(_dump(via), _VIA_KEYS) for via in ir.vias],
+        "pours": [_pick(_dump(pour), _POUR_KEYS) for pour in ir.pours],
         "regions": [*regions],
         "testpoints": [_pick(_dump(point), _TESTPOINT_KEYS) for point in ir.testpoints],
     }
@@ -184,6 +188,10 @@ def state_payload(state: BringupState) -> dict[str, JsonValue]:
         "board_name": state.board_name,
         "power_safe_to_energize": state.power_safe_to_energize,
         "safety_gate_reason": state.safety_gate_reason,
+        "spec_confirmed": state.spec_confirmed,
+        "spec_status": state.spec_status,
+        "spec_gate_reasons": _as_json(state.spec_gate_reasons),
+
         "completed_stages": _as_json(state.completed_stages),
         "soldering_plan": {
             "steps": [_pick(step, _STEP_KEYS) for step in steps],

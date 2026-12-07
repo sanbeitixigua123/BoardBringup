@@ -17,10 +17,12 @@ from .strategies import (
     L3DirectTestPointStrategy, L4ShortStubTestPointStrategy, default_strategy_registry,
 )
 
-from .workflow import DftApplyResult, run_dft_apply
+from .workflow import (DftApplyResult, PlanApproval, canonical_options_hash, canonical_plan_hash,
+                       create_plan_approval, run_dft_apply)
 
 __all__ = [
-    "DftApplyResult", "run_dft_apply",
+    "DftApplyResult", "run_dft_apply", "PlanApproval", "canonical_plan_hash",
+    "canonical_options_hash", "create_plan_approval",
     "DftCandidate", "PlacementPlan", "PlacementRequest", "PlacementStrategy",
     "StrategyLevel", "StrategyMetadata", "StrategyRegistry",
     "BoardGeometryIndex", "Box", "CollisionReason", "DftGeometryConfig", "ObstacleKind",

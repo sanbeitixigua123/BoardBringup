@@ -1,4 +1,4 @@
-﻿"""Offline workbench browser runtime."""
+"""Offline workbench browser runtime."""
 
 _SCRIPT = r'''"use strict";
 (() => {
@@ -245,10 +245,11 @@ _SCRIPT = r'''"use strict";
     const pending = checks.filter(rule => results.get(rule.rule_id)?.value !== true).length;
     const stageChanged = stages.some(({step, checkbox}) => step.completed !== checkbox.checked);
     const unknownStage = state.warnings.some(warning => warning.startsWith("Unknown completed stage:"));
-    safe = !stageChanged && !unknownStage && (edited ? checks.length > 0 && !pending : state.power_safe_to_energize);
+    const specConfirmed = state.spec_confirmed !== false;
+    safe = specConfirmed && !stageChanged && !unknownStage && (edited ? checks.length > 0 && !pending : state.power_safe_to_energize);
     $("safety-badge").textContent = safe ? "POWER CHECKS PASS" : "POWER-OFF ONLY";
     $("safety-badge").dataset.status = safe ? "safe" : "blocked";
-    $("safety-reason").textContent = stageChanged ? "Re-export for the updated soldering stages before applying power."
+    $("safety-reason").textContent = !specConfirmed ? (state.spec_gate_reasons?.join(" ") || state.safety_gate_reason || "Bring-up spec is not confirmed.") : stageChanged ? "Re-export for the updated soldering stages before applying power."
       : !edited || unknownStage ? state.safety_gate_reason
       : !checks.length ? "No active power-off checks."
       : pending ? `${pending} of ${checks.length} power-off checks still need a passing reading.`

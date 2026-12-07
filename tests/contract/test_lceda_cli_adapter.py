@@ -271,6 +271,148 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         with self.assertRaises(LcedaCliError):
             parse_cli_json("[1, 2, 3]")
 
+    def test_list_user_sessions_probes_a_pathless_local_project(self) -> None:
+        team_root = self.root / "LocalTeam"
+        project_dir = team_root / "DemoBoard"
+        project_dir.mkdir(parents=True)
+        (project_dir / "DemoBoard.eprj3").write_bytes(b"synthetic folder project")
+        records = [{
+            "status": "alive",
+            "origin": "user",
+            "sessionId": "sess-probe",
+            "path": None,
+            "title": "Demo | 嘉立创EDA(专业版) - V4.1.100",
+        }]
+        probe_value = {
+            "uuid": "uuid-123",
+            "friendlyName": "DemoBoard",
+            "name": "/DemoBoard",
+            "teamUuid": str(team_root),
+        }
+        backend = self._backend()
+        with mock.patch.object(
+            backend, "session_list", return_value={"ok": True, "value": records},
+        ), mock.patch.object(
+            backend, "_command", return_value={"ok": True, "value": probe_value},
+        ) as command:
+            sessions = backend.list_user_sessions()
+
+        self.assertEqual(len(sessions), 1)
+        record = sessions[0]
+        self.assertIs(record.get("importable"), True)
+        self.assertEqual(record.get("storage"), "local")
+        self.assertEqual(record.get("kind"), "dir")
+        self.assertEqual(record.get("project_uuid"), "uuid-123")
+        self.assertEqual(Path(str(record.get("path"))), project_dir.resolve())
+        arguments = command.call_args.args[0]
+        self.assertEqual(arguments[0], "invoke")
+        self.assertEqual(arguments[arguments.index("--ext-uuid") + 1], "eda")
+        bridge = arguments[arguments.index("--code-file") + 1]
+        self.assertTrue(bridge.endswith("probe_user_project.js"))
+
+    def test_list_user_sessions_probes_a_pathless_single_file_eprj2(self) -> None:
+        team_root = self.root / "LocalTeam"
+        team_root.mkdir(parents=True)
+        project_file = team_root / "SingleFileBoard.eprj2"
+        project_file.write_bytes(b"SQLite format 3\x00")
+        records = [{
+            "status": "alive",
+            "origin": "user",
+            "sessionId": "sess-eprj2",
+            "path": None,
+            "title": "SingleFileBoard | 嘉立创EDA(专业版) - V4.1.100",
+        }]
+        probe_value = {
+            "uuid": "uuid-eprj2-1",
+            "friendlyName": "SingleFileBoard",
+            "name": "/SingleFileBoard",
+            "teamUuid": str(team_root),
+        }
+        backend = self._backend()
+        with mock.patch.object(
+            backend, "session_list", return_value={"ok": True, "value": records},
+        ), mock.patch.object(
+            backend, "_command", return_value={"ok": True, "value": probe_value},
+        ):
+            sessions = backend.list_user_sessions()
+
+        self.assertEqual(len(sessions), 1)
+        record = sessions[0]
+        self.assertIs(record.get("importable"), True)
+        self.assertEqual(record.get("storage"), "local")
+        self.assertEqual(record.get("kind"), "file")
+        self.assertEqual(record.get("project_uuid"), "uuid-eprj2-1")
+        self.assertEqual(Path(str(record.get("path"))), project_file.resolve())
+
+    def test_list_user_sessions_rejects_unsafe_project_names(self) -> None:
+        team_root = self.root / "LocalTeam"
+        project_dir = team_root / "DemoBoard"
+        project_dir.mkdir(parents=True)
+        (project_dir / "DemoBoard.eprj3").write_bytes(b"synthetic folder project")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "outside.eprj3").write_bytes(b"outside project")
+
+        backend = self._backend()
+        for name in ("/../outside", "../outside", "Demo:Board"):
+            with self.subTest(name=name):
+                records = [{
+                    "status": "alive",
+                    "origin": "user",
+                    "sessionId": "sess-probe",
+                    "path": None,
+                    "title": "Demo",
+                }]
+                probe_value = {
+                    "uuid": "uuid-outside",
+                    "friendlyName": "DemoBoard",
+                    "name": name,
+                    "teamUuid": str(team_root),
+                }
+                with mock.patch.object(
+                    backend, "session_list", return_value={"ok": True, "value": records},
+                ), mock.patch.object(
+                    backend, "_command", return_value={"ok": True, "value": probe_value},
+                ):
+                    sessions = backend.list_user_sessions()
+                self.assertEqual(sessions, [])
+                self.assertNotIn(str(outside.resolve()), repr(sessions))
+
+    def test_list_user_sessions_keeps_cloud_projects_visible(self) -> None:
+        records = [{
+            "status": "alive",
+            "origin": "user",
+            "sessionId": "sess-cloud",
+            "path": None,
+            "title": "CloudBoard | 嘉立创EDA(专业版)",
+        }]
+        probe_value = {
+            "uuid": "uuid-cloud-1",
+            "friendlyName": "CloudBoard",
+            "name": "/CloudBoard",
+            "teamUuid": "cloud-team-uuid",
+        }
+        backend = self._backend()
+        with mock.patch.object(
+            backend, "session_list", return_value={"ok": True, "value": records},
+        ), mock.patch.object(
+            backend, "_command", return_value={"ok": True, "value": probe_value},
+        ):
+            sessions = backend.list_user_sessions()
+
+        self.assertEqual(len(sessions), 1)
+        record = sessions[0]
+        self.assertIs(record.get("importable"), False)
+        self.assertEqual(record.get("kind"), "cloud")
+        self.assertEqual(record.get("storage"), "cloud")
+        self.assertEqual(record.get("path"), "")
+        self.assertEqual(record.get("project_uuid"), "uuid-cloud-1")
+        note = record.get("note")
+        self.assertIsInstance(note, str)
+        if not isinstance(note, str):
+            self.fail("cloud session note must be text")
+        self.assertIn("云端", note)
+
     def test_stage_readonly_copy_creates_an_isolated_verified_copy(self) -> None:
         staging = self.root / "staging"
         staging.mkdir()
