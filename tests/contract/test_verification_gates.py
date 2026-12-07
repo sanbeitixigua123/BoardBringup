@@ -1072,6 +1072,28 @@ class DftApplyTransactionTest(unittest.TestCase):
         self.assertIn("FileExistsError", "\n".join(result.errors))
         self.assertEqual(source_sha256(source), before)
 
+    def test_post_commit_sha_mismatch_rolls_back_published_target(self) -> None:
+        from unittest import mock
+
+        source = self.new_source()
+        out = self.output_path("rollback.eprj3")
+        real_sha = source_sha256
+
+        def corrupt_target_sha(path: Path) -> str:
+            if Path(path).resolve() == out.resolve():
+                return "0" * 64
+            return real_sha(path)
+
+        with mock.patch("boardbringup.dft.workflow.source_sha256", side_effect=corrupt_target_sha):
+            result = self.apply(l3_board(), source, out)
+
+        self.assertEqual(result.status, "rejected")
+        self.assertFalse(result.delivered)
+        self.assertFalse(out.exists())
+        self.assertIsNone(result.output_path)
+        self.assertIsNone(result.output_sha256)
+        self.assertIn("rolled back target", "\n".join(result.errors))
+
 
 if __name__ == "__main__":
     unittest.main()

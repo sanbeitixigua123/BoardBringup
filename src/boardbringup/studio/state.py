@@ -168,6 +168,8 @@ class StudioState:
             self._launch_hint = {"action": action, "project": project, "uuid": uuid}
 
     def _inspection(self, grant_id: str, snapshot_id: str | None = None) -> InspectionResult:
+        if self._stopped:
+            raise ApplicationError("STALE_PLAN", "Studio is shutting down")
         grant = self.service.grants.get_project(grant_id)
         if source_sha256(grant.source_root) != grant.source_sha256:
             raise ApplicationError("SOURCE_CHANGED", "Registered project changed since authorization")

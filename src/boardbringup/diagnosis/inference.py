@@ -17,7 +17,12 @@ _ABBREVIATIONS = {"VIN", "VBUS", "VBAT", "BAT", "VOUT", "VCC", "VDD", "AVDD", "D
 
 def _has_negative_voltage(name: str) -> bool:
     upper = name.upper()
-    return bool(re.search(r"(?:^|[^A-Z0-9.])-\s*\d+(?:\.\d+)?V?\d*|(?:^|[_-])N\d+(?:\.\d+)?V\d*\b", upper))
+    return bool(re.search(
+        r"(?:^|[^A-Z0-9.])-\s*\d+(?:\.\d+)?V?\d*"
+        r"|(?:^|[^A-Z0-9])(?:AVDD|DVDD|VDD|VCC|VSS|VEE|V)-\s*\d+(?:\.\d+)?V?\d*"
+        r"|(?:^|[_-])N\d+(?:\.\d+)?V\d*\b",
+        upper,
+    ))
 
 
 def _rail_voltage(name: str) -> float | None:
@@ -132,7 +137,7 @@ def infer_spec_draft(ir: CircuitIR, *, source_sha256: str = "") -> SpecDocument:
                        rails=tuple(rails), components=tuple(inferred_components))
     coverage = tuple(CoverageEntry(net_name=rail.net_name) for rail in rails)
     required_nets = tuple(rail.net_name for rail in rails)
-    digest = compute_spec_content_hash(spec, coverage)
+    digest = compute_spec_content_hash(spec, coverage, required_nets)
     return SpecDocument(doc_id=f"spec-{ir.snapshot_id}", snapshot_id=ir.snapshot_id,
         pcb_uuid=ir.pcb_uuid, source_sha256=source_sha256, spec=spec, coverage=coverage,
         required_nets=required_nets,

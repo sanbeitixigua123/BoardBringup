@@ -565,6 +565,49 @@ class DiagnosisWorkbenchGateConsistencyTest(unittest.TestCase):
         self.assertTrue(state.spec_confirmed)
         self.assertEqual(state.spec_status, "confirmed")
 
+    def test_content_hash_covers_required_nets_tampering(self) -> None:
+        ir = _single_ground_ir()
+        confirmed = _confirmed_document(ir)
+        tampered = confirmed.model_copy(update={"required_nets": ()})
+
+        ok, reasons = validate_confirmed_spec(tampered, ir)
+        self.assertFalse(ok)
+        self.assertIn("Spec content hash is invalid.", reasons)
+
+        draft_tampered = infer_spec_draft(ir).model_copy(update={"required_nets": ()})
+        with self.assertRaisesRegex(ValueError, "content hash mismatch"):
+            confirm_spec_document(
+                draft_tampered,
+                expected_revision=draft_tampered.revision,
+                expected_snapshot_id=draft_tampered.snapshot_id,
+                acknowledge_defaults=True,
+            )
+
+    def test_editing_board_name_alone_bumps_revision_and_marks_stale(self) -> None:
+        ir = _single_ground_ir()
+        confirmed = _confirmed_document(ir)
+        renamed = apply_spec_edits(
+            confirmed,
+            spec=confirmed.spec.model_copy(update={"board_name": "RenamedBoard"}),
+        )
+        self.assertEqual(renamed.revision, confirmed.revision + 1)
+        self.assertEqual(renamed.status, "stale")
+        self.assertIsNone(renamed.confirmation)
+        self.assertEqual(renamed.spec.board_name, "RenamedBoard")
+
+    def test_negative_rail_prefixes_without_separator_are_detected(self) -> None:
+        from boardbringup.diagnosis.inference import _has_negative_voltage, _rail_voltage
+
+        for negative_name in ("V-5V0", "AVDD-5V", "VCC-12V"):
+            with self.subTest(negative=negative_name):
+                self.assertTrue(_has_negative_voltage(negative_name))
+                self.assertIsNone(_rail_voltage(negative_name))
+
+        self.assertFalse(_has_negative_voltage("PWR-5V"))
+        self.assertEqual(_rail_voltage("PWR-5V"), 5.0)
+        self.assertFalse(_has_negative_voltage("RAIL-3V3"))
+        self.assertAlmostEqual(_rail_voltage("RAIL-3V3") or 0.0, 3.3, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

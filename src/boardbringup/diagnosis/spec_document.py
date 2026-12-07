@@ -65,9 +65,11 @@ class SpecDocument(FrozenModel):
     confirmation: SpecConfirmation | None = None
 
 
-def compute_spec_content_hash(spec: BringupSpec, coverage: Sequence[CoverageEntry]) -> str:
+def compute_spec_content_hash(spec: BringupSpec, coverage: Sequence[CoverageEntry],
+                              required_nets: Sequence[str] = ()) -> str:
     payload = {"spec": spec.model_dump(mode="json"),
-               "coverage": [item.model_dump(mode="json") for item in coverage]}
+               "coverage": [item.model_dump(mode="json") for item in coverage],
+               "required_nets": list(required_nets)}
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -114,7 +116,8 @@ def apply_spec_edits(doc: SpecDocument, *, spec: BringupSpec,
                      coverage: Sequence[CoverageEntry] | None = None) -> SpecDocument:
     updated_coverage = tuple(doc.coverage if coverage is None else coverage)
     required_nets = doc.required_nets or tuple(entry.net_name for entry in doc.coverage)
-    changed = any((spec.rails != doc.spec.rails, spec.ground_nets != doc.spec.ground_nets,
+    changed = any((spec.board_name != doc.spec.board_name, spec.rails != doc.spec.rails,
+                   spec.ground_nets != doc.spec.ground_nets,
                    spec.stages != doc.spec.stages, spec.components != doc.spec.components,
                    updated_coverage != doc.coverage))
     if not changed:
@@ -123,7 +126,7 @@ def apply_spec_edits(doc: SpecDocument, *, spec: BringupSpec,
     return doc.model_copy(update={
         "spec": spec, "coverage": updated_coverage, "required_nets": required_nets,
         "revision": doc.revision + 1,
-        "content_hash": compute_spec_content_hash(spec, updated_coverage), "status": status,
+        "content_hash": compute_spec_content_hash(spec, updated_coverage, required_nets), "status": status,
         "confirmation": None,
         "unresolved_items": _unresolved(spec, updated_coverage, required_nets),
     })
@@ -174,7 +177,7 @@ def confirm_spec_document(doc: SpecDocument, *, expected_revision: int, expected
         raise ValueError("SPEC_UNCONFIRMED: snapshot mismatch")
     if acknowledge_defaults is not True:
         raise ValueError("SPEC_UNCONFIRMED: defaults must be acknowledged")
-    if compute_spec_content_hash(doc.spec, doc.coverage) != doc.content_hash:
+    if compute_spec_content_hash(doc.spec, doc.coverage, doc.required_nets) != doc.content_hash:
         raise ValueError("SPEC_UNCONFIRMED: content hash mismatch")
     coverage_errors = _coverage_errors(doc)
     if coverage_errors:
@@ -204,7 +207,7 @@ def validate_confirmed_spec(doc: SpecDocument, ir: CircuitIR) -> tuple[bool, tup
             reasons.append("Confirmation content hash does not match the spec.")
         if not confirmation.acknowledged_defaults:
             reasons.append("Spec default references were not explicitly acknowledged.")
-    if compute_spec_content_hash(doc.spec, doc.coverage) != doc.content_hash:
+    if compute_spec_content_hash(doc.spec, doc.coverage, doc.required_nets) != doc.content_hash:
         reasons.append("Spec content hash is invalid.")
     coverage_errors = _coverage_errors(doc)
     if coverage_errors:

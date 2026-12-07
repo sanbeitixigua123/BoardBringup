@@ -2114,6 +2114,14 @@ function onBoardPointerDown(event) {
   if (boardView.svg === null || event.button !== 0) {
     return;
   }
+  const host = byId("board-map");
+  if (host !== null && typeof host.setPointerCapture === "function") {
+    try {
+      host.setPointerCapture(event.pointerId);
+    } catch (_) {
+      // Ignore synthetic or non-capturable pointer events.
+    }
+  }
   boardView.drag = {
     pointerId: event.pointerId,
     pointerType: event.pointerType,
@@ -2132,6 +2140,10 @@ function onBoardPointerMove(event) {
     return;
   }
   if (event.pointerId !== drag.pointerId) {
+    return;
+  }
+  if (event.pointerType === "mouse" && event.buttons === 0) {
+    endBoardDrag(event);
     return;
   }
   const dx = event.clientX - drag.lastX;
@@ -2154,7 +2166,19 @@ function endBoardDrag(event) {
     return;
   }
   boardView.drag = null;
-  byId("board-map").classList.remove("is-panning");
+  const host = byId("board-map");
+  if (host !== null) {
+    host.classList.remove("is-panning");
+    if (typeof host.hasPointerCapture === "function" && typeof host.releasePointerCapture === "function") {
+      try {
+        if (host.hasPointerCapture(event.pointerId)) {
+          host.releasePointerCapture(event.pointerId);
+        }
+      } catch (_) {
+        // Ignore capture already released by the browser.
+      }
+    }
+  }
   if (drag.moved) {
     boardView.suppressClick = true;
     window.setTimeout(() => {
@@ -2244,6 +2268,7 @@ function renderBoardMap() {
   boardView.svg = null;
   boardView.layerGroups = new Map();
   boardView.drag = null;
+  host.classList.remove("is-panning");
   if (state.inspection === null) {
     host.append(create("p", "empty", "尚未载入板图快照。"));
     caption.textContent = "请先完成第 1 步只读体检";
@@ -3324,8 +3349,13 @@ async function performSpecSync() {
   }
   state.specDoc = record;
   state.specSyncedSeq = Math.max(state.specSyncedSeq, seq);
-  rememberRailBaseline(record);
   clearWorkbench();
+  if (seq !== state.specEditSeq) {
+    // Keep active user edits intact and schedule a follow-up sync instead of overwriting the DOM.
+    state.syncPending = true;
+    return;
+  }
+  rememberRailBaseline(record);
   renderSpecDocument(record, false);
 }
 
@@ -3418,15 +3448,31 @@ async function confirmSpec() {
     throw new Error("Spec 草稿已失效，请重新推断后再确认。");
   }
   const gen = currentGeneration();
-  setStatus("正在提交 Spec 确认…", "busy");
-  const confirmed = await api("/api/v1/spec-drafts/" + encodeURIComponent(doc.doc_id) + "/confirm", {
-    method: "POST",
-    body: {
-      expected_revision: doc.revision,
-      expected_snapshot_id: doc.snapshot_id,
-      acknowledge_defaults: true
-    }
+  const lockControls = Array.from(document.querySelectorAll("#rails-body input, #rails-body select, #ack-defaults"));
+  const priorDisabled = lockControls.map((control) => Boolean(control.disabled));
+  lockControls.forEach((control) => {
+    control.disabled = true;
   });
+  let confirmed = null;
+  try {
+    setStatus("正在提交 Spec 确认…", "busy");
+    confirmed = await api("/api/v1/spec-drafts/" + encodeURIComponent(doc.doc_id) + "/confirm", {
+      method: "POST",
+      body: {
+        expected_revision: doc.revision,
+        expected_snapshot_id: doc.snapshot_id,
+        acknowledge_defaults: true
+      }
+    });
+  } finally {
+    if (gen === currentGeneration()) {
+      lockControls.forEach((control, index) => {
+        if (control.isConnected) {
+          control.disabled = priorDisabled[index];
+        }
+      });
+    }
+  }
   if (gen !== currentGeneration()) {
     return;
   }

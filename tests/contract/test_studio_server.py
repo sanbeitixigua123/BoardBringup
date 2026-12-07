@@ -1270,6 +1270,57 @@ class StudioDeliveredArtifactTest(StudioHttpTestCase):
         waiter.join(timeout=10.0)
         self.assertFalse(waiter.is_alive(), "Studio server did not stop after shutdown request")
 
+    def test_shutdown_rejects_late_spec_and_apply_calls_with_stale_plan(self) -> None:
+        from boardbringup.application.contracts import ApplicationError
+        from boardbringup.studio.state import (
+            ApplyRequest,
+            ConfirmSpecRequest,
+            EditSpecRequest,
+            SpecRequest,
+        )
+
+        self._exchange()
+        grant = self._sample_board_a()
+        grant_id = grant.grant_id
+        inspected = self._inspect(grant_id, "offline")
+        snapshot_id = str(inspected["snapshot_id"])
+        plan = self._plan(grant_id, "offline")
+        plan_id = str(plan["plan_id"])
+        draft, _ = self._call(
+            "POST",
+            "/api/v1/spec-drafts",
+            {"grant_id": grant_id, "snapshot_id": snapshot_id},
+        )
+        doc_id = str(draft["doc_id"])
+        revision = int(draft["revision"])
+        edit_req = EditSpecRequest.model_validate({
+            "expected_revision": revision,
+            "spec": draft["spec"],
+            "coverage": draft["coverage"],
+        })
+
+        self.server.state.shutdown()
+        for label, call in (
+            ("create_spec", lambda: self.server.state.create_spec(
+                SpecRequest(grant_id=grant_id, snapshot_id=snapshot_id),
+            )),
+            ("edit_spec", lambda: self.server.state.edit_spec(doc_id, edit_req)),
+            ("confirm_spec", lambda: self.server.state.confirm_spec(
+                doc_id, ConfirmSpecRequest(
+                    expected_revision=revision,
+                    expected_snapshot_id=snapshot_id,
+                    acknowledge_defaults=True,
+                ),
+            )),
+            ("apply_plan", lambda: self.server.state.apply_plan(
+                plan_id, ApplyRequest(output_name="late-after-stop"),
+            )),
+        ):
+            with self.subTest(call=label):
+                with self.assertRaises(ApplicationError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, "STALE_PLAN")
+
 
 if __name__ == "__main__":
     unittest.main()

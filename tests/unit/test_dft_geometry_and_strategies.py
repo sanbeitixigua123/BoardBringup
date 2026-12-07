@@ -1083,6 +1083,28 @@ class PlanDftTest(unittest.TestCase):
         self.assertFalse(registry.get("L_EXT_bottom_placement").metadata.enabled)
         self.assertFalse(registry.get("L_EXT_controlled_pour_rebuild").metadata.enabled)
 
+    def test_copper_opaque_line_blocks_overlapping_site(self) -> None:
+        ir = _board(
+            opaque_records=(
+                *_rectangle_lines(0.0, 0.0, 1000.0, 800.0),
+                {
+                    "id": "opaque-copper-line-1",
+                    "kind": "line",
+                    "layer": "TopLayer",
+                    "start": [200.0, 200.0],
+                    "end": [400.0, 200.0],
+                    "width": 12.0,
+                },
+            ),
+        )
+        index = BoardGeometryIndex(ir)
+        allowed, reasons = index.check_box(centered_box(300.0, 200.0, 30.0, 30.0), "TopLayer")
+        self.assertFalse(allowed)
+        self.assertIn("KEEPOUT_OR_FILL_COLLISION", reasons)
+        clear_allowed, clear_reasons = index.check_box(centered_box(700.0, 500.0, 30.0, 30.0), "TopLayer")
+        self.assertTrue(clear_allowed)
+        self.assertEqual(clear_reasons, ())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -179,6 +179,8 @@ def _native_drc_report(value: dict[str, JsonValue]) -> DrcReport:
         problems.append("Native DRC violations are missing or do not match totalCount")
     if state == "passed" and isinstance(records, list) and records:
         problems.append("Native DRC passed state conflicts with nonempty violations")
+    if state == "failed" and total == 0:
+        problems.append("Native DRC failed state conflicts with zero violations")
     if value.get("complete") is False or value.get("code") == "INCOMPLETE_RESULT":
         problems.append("Native DRC explicitly marked the result incomplete")
     if problems:
@@ -593,11 +595,28 @@ class LcedaCliBackend:
             title = raw_title.strip() if isinstance(raw_title, str) else ""
             try:
                 if path and path.strip():
-                    candidate = Path(path)
+                    raw_path = path.strip()
+                    if (re.search(r'[<>"|?*\x00-\x1f\x7f]', raw_path)
+                            or raw_path.replace("\\", "/").startswith("//")):
+                        continue
+                    candidate = Path(raw_path)
+                    if any(":" in part for part in candidate.parts if part != candidate.anchor):
+                        continue
                     resolved = _resolve_session_path(candidate)
                     if resolved is None:
                         continue
-                    name, project_uuid = candidate.name, ""
+                    if resolved.is_file():
+                        if resolved.suffix.lower() not in (".eprj3", ".eprj2"):
+                            continue
+                    elif resolved.is_dir():
+                        if not any(
+                            child.suffix.lower() == ".eprj3" and not _is_link(child) and child.is_file()
+                            for child in resolved.iterdir()
+                        ):
+                            continue
+                    else:
+                        continue
+                    name, project_uuid = resolved.name, ""
                 else:
                     if not _PROBE_USER_PROJECT_BRIDGE.is_file():
                         continue

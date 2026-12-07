@@ -1574,6 +1574,80 @@ class LcedaCliAdapterContractTest(unittest.TestCase):
         self.assertEqual(unbound.entries, ())
         self.assertTrue(any("uniquely bound" in error for error in unbound.errors))
 
+    def test_native_drc_failed_with_zero_count_is_incomplete(self) -> None:
+        project = self._project()
+        backend = self._backend()
+        session = self._session(project)
+        with mock.patch(_CLI_MODULE, return_value=_ok(_board_payload())):
+            backend.read_board(session)
+
+        value = {
+            "state": "failed",
+            "failedItems": 0,
+            "totalCount": 0,
+            "violations": [],
+        }
+        with mock.patch(_CLI_MODULE, return_value=_ok(value)):
+            report = backend.detailed_drc(session, DrcProfile())
+        self.assertFalse(report.complete)
+        self.assertEqual(report.status, "INCOMPLETE_RESULT")
+        self.assertTrue(any("conflicts with zero violations" in err for err in report.errors))
+
+    def test_list_user_sessions_direct_path_rejects_unc_devices_and_non_project_files(self) -> None:
+        non_project = self.root / "notes.txt"
+        non_project.write_text("not a project", encoding="utf-8")
+        empty_dir = self.root / "empty_dir"
+        empty_dir.mkdir()
+        valid_eprj2 = self.root / "SampleBoard.eprj2"
+        valid_eprj2.write_bytes(b"SQLite format 3\x00")
+
+        records = [
+            {
+                "status": "alive",
+                "origin": "user",
+                "sessionId": "sess-unc",
+                "path": r"\\server\share\board.eprj2",
+                "title": "UNC",
+            },
+            {
+                "status": "alive",
+                "origin": "user",
+                "sessionId": "sess-dev",
+                "path": r"\\.\PhysicalDrive0",
+                "title": "Dev",
+            },
+            {
+                "status": "alive",
+                "origin": "user",
+                "sessionId": "sess-txt",
+                "path": str(non_project),
+                "title": "Text",
+            },
+            {
+                "status": "alive",
+                "origin": "user",
+                "sessionId": "sess-empty-dir",
+                "path": str(empty_dir),
+                "title": "EmptyDir",
+            },
+            {
+                "status": "alive",
+                "origin": "user",
+                "sessionId": "sess-ok",
+                "path": str(valid_eprj2),
+                "title": "SampleBoard",
+            },
+        ]
+        backend = self._backend()
+        with mock.patch.object(
+            backend, "session_list", return_value={"ok": True, "value": records},
+        ), mock.patch.object(backend, "_command", side_effect=AssertionError("should not probe")):
+            sessions = backend.list_user_sessions()
+
+        self.assertEqual([item["session_id"] for item in sessions], ["sess-ok"])
+        self.assertEqual(sessions[0]["kind"], "file")
+        self.assertEqual(Path(str(sessions[0]["path"])), valid_eprj2.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

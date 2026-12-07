@@ -260,6 +260,16 @@ def launch_from_uri(uri: str, *, dry_run: bool = False, desktop: DesktopAdapter 
         if state is not None and state.get("pid") == child.pid and _valid_port(state.get("port")):
             return {"mode": "new", **fields, "pid": child.pid, "started": True}
         time.sleep(0.1)
+    late_url = probe_and_launch_existing(request)
+    if late_url is not None:
+        if not dry_run and not (desktop or DesktopAdapter()).open_browser(late_url):
+            raise RuntimeError("Could not open the Studio browser tab")
+        address = {"base_url": late_url.partition("/#")[0]} if public_result else {"url": late_url}
+        return {"mode": "reused", **fields, **address}
+    try:
+        child.terminate()
+    except OSError:
+        pass
     return {"mode": "new", **fields, "pid": child.pid, "started": False}
 
 

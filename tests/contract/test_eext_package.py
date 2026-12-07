@@ -457,6 +457,35 @@ class ExistingStudioLaunchContractTest(unittest.TestCase):
                 self.assertNotIn(self.server.control_secret,
                                  json.dumps(result, ensure_ascii=False))
 
+    def test_launch_from_uri_terminates_child_when_startup_times_out(self) -> None:
+        fake_child = mock.MagicMock()
+        fake_child.pid = 43210
+        fake_child.poll.return_value = None
+        monotonic_ticks = iter([0.0, 1.0, 9.0])
+
+        with mock.patch(
+            "boardbringup.studio.launcher.probe_and_launch_existing",
+            side_effect=[None, None],
+        ), mock.patch(
+            "boardbringup.studio.launcher.read_runtime_state",
+            return_value=None,
+        ), mock.patch(
+            "boardbringup.studio.launcher.subprocess.Popen",
+            return_value=fake_child,
+        ), mock.patch(
+            "boardbringup.studio.launcher.time.monotonic",
+            side_effect=lambda: next(monotonic_ticks, 9.0),
+        ), mock.patch("boardbringup.studio.launcher.time.sleep"):
+            result = launch_from_uri(
+                "boardbringup://launch?v=1&action=open",
+                desktop=self.desktop,
+            )
+
+        fake_child.terminate.assert_called_once_with()
+        self.assertEqual(result["mode"], "new")
+        self.assertEqual(result["pid"], 43210)
+        self.assertIs(result["started"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -357,14 +357,29 @@ def run_dft_apply(
                 payload.rename(target)
                 status = "delivered"
                 output_sha256 = payload_sha256
-                # Publication has committed. A later read failure cannot undo it.
+                # Publication has committed. A later read failure cannot undo it,
+                # unless verification proves the published target diverges and rollback succeeds.
                 try:
                     output_sha256 = source_sha256(target)
                 except (OSError, ValueError) as error:
                     warnings.append(f"Could not recheck delivered output SHA256: {error}")
                 else:
                     if output_sha256 != payload_sha256:
-                        errors.append("Output SHA256 differs from the verified payload after delivery")
+                        try:
+                            if target.is_dir():
+                                shutil.rmtree(target)
+                            else:
+                                target.unlink(missing_ok=True)
+                        except OSError as rollback_error:
+                            errors.append(
+                                "Output SHA256 differs from the verified payload after delivery; "
+                                f"rollback failed for {target}: {rollback_error}"
+                            )
+                        else:
+                            output_sha256 = None
+                            errors.append(
+                                "Output SHA256 differs from the verified payload after delivery; rolled back target"
+                            )
     except _ApprovalMismatch:
         pass
     except Exception as error:

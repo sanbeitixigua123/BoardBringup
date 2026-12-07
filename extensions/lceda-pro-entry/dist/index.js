@@ -21,7 +21,11 @@ var edaEsbuildExportName = (function () {
       await eda.sys_IFrame.openIFrame("/iframe/guide.html", 760, 640);
       return true;
     } catch (error) {
-      await eda.sys_Message.showToastMessage("无法打开离线指引，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。");
+      try {
+        await eda.sys_Message.showToastMessage("无法打开离线指引，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。");
+      } catch (_) {
+        // Ignore toast delivery errors when both UI surfaces are unavailable.
+      }
       return false;
     }
   }

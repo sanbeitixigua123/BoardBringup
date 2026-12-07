@@ -519,7 +519,7 @@ class BoardGeometryIndex:
             silk = layer in ("TopSilkscreen", "BottomSilkscreen")
             if silk and kind == "string":
                 self._add(obstacle_id, "silkscreen", layer, _silkscreen_text_bounds(record))
-            elif (is_copper_layer(layer) and kind in ("arc", "polyline")) or (
+            elif (is_copper_layer(layer) and kind in ("line", "arc", "polyline")) or (
                 silk and kind in ("line", "arc", "polyline")
             ):
                 self._add(obstacle_id, "opaque_copper" if is_copper_layer(layer) else "silkscreen", layer, _opaque_bounds(record))
