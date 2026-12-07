@@ -482,6 +482,7 @@ class ExistingStudioLaunchContractTest(unittest.TestCase):
             )
 
         fake_child.terminate.assert_called_once_with()
+        fake_child.wait.assert_called_once_with(timeout=2.0)
         self.assertEqual(result["mode"], "new")
         self.assertEqual(result["pid"], 43210)
         self.assertIs(result["started"], False)

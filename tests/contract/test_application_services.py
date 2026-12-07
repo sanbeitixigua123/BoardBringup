@@ -1019,6 +1019,62 @@ class CliCompatibilityTest(unittest.TestCase):
         self.assertEqual(ir.snapshot_id, self.expected_snapshot_id)
         self.assertEqual(ir.source_kind, "offline_eprj3")
 
+    def test_cancelling_queued_job_immediately_releases_idempotency_key(self) -> None:
+        coordinator = ExecutionCoordinator(
+            max_queue=8, lock_path=self.root / "cancel-idemp.lock", lock_timeout_s=5.0,
+        )
+        self.addCleanup(coordinator.shutdown, 0.5)
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def blocking_job(_ctx: JobContext) -> dict[str, str]:
+            entered.set()
+            gate.wait(timeout=5.0)
+            return {"ok": "blocker"}
+
+        blocker = coordinator.submit("dft_apply", blocking_job)
+        self.assertTrue(entered.wait(timeout=2.0))
+
+        queued = coordinator.submit(
+            "dft_apply",
+            lambda _ctx: {"ok": "first"},
+            idempotency_key="reuse-after-cancel",
+            request_fingerprint="fp-1",
+        )
+        self.assertEqual(queued.status, "queued")
+        cancelled = coordinator.cancel(queued.job_id)
+        self.assertEqual(cancelled.status, "cancelled")
+
+        # While the blocker still holds the worker thread, resubmitting the same key must create a new job.
+        requeued = coordinator.submit(
+            "dft_apply",
+            lambda _ctx: {"ok": "second"},
+            idempotency_key="reuse-after-cancel",
+            request_fingerprint="fp-1",
+        )
+        self.assertNotEqual(requeued.job_id, queued.job_id)
+        gate.set()
+        done_blocker = _wait_for_job(coordinator, blocker.job_id)
+        done_requeued = _wait_for_job(coordinator, requeued.job_id)
+        self.assertEqual(done_blocker.status, "completed")
+        self.assertEqual(done_requeued.status, "completed")
+
+    def test_register_artifact_rejects_paths_outside_authorized_workspace(self) -> None:
+        store = PathGrantStore()
+        workspace_dir = self.root / "ws-only"
+        workspace_dir.mkdir()
+        workspace = store.register_workspace(workspace_dir)
+        outside = self.root / "outside.html"
+        outside.write_text("<html></html>", encoding="utf-8")
+
+        with self.assertRaises(ApplicationError) as caught:
+            store.register_artifact(
+                kind="workbench_html",
+                path=outside,
+                workspace_id=workspace.workspace_id,
+            )
+        self.assertEqual(caught.exception.code, "UNSAFE_OUTPUT_PATH")
+
 
 if __name__ == "__main__":
     unittest.main()

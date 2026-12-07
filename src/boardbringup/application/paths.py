@@ -120,10 +120,16 @@ class PathGrantStore:
     def register_artifact(self, *, kind: ArtifactKind, path: Path, snapshot_id: str | None = None,
                           source_grant_id: str | None = None,
                           expected_sha256: str | None = None, board_name: str | None = None,
-                          pcb_uuid: str | None = None) -> ArtifactRecord:
+                          pcb_uuid: str | None = None, workspace_id: str | None = None) -> ArtifactRecord:
         try:
             actual = _check_chain(path).resolve(strict=True)
+            if workspace_id is not None:
+                workspace = self.get_workspace(workspace_id)
+                if not actual.is_relative_to(workspace.root_path):
+                    raise ApplicationError("UNSAFE_OUTPUT_PATH", "Artifact path escapes the authorized workspace")
             fingerprint = source_sha256(actual)
+        except ApplicationError:
+            raise
         except (OSError, ValueError) as error:
             raise ApplicationError("SOURCE_CHANGED", str(error)) from error
         if expected_sha256 is not None and fingerprint != expected_sha256:

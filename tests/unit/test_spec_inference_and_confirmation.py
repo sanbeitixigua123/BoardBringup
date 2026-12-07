@@ -598,15 +598,26 @@ class DiagnosisWorkbenchGateConsistencyTest(unittest.TestCase):
     def test_negative_rail_prefixes_without_separator_are_detected(self) -> None:
         from boardbringup.diagnosis.inference import _has_negative_voltage, _rail_voltage
 
-        for negative_name in ("V-5V0", "AVDD-5V", "VCC-12V"):
+        for negative_name in ("V-5V0", "VEE-12V", "VSS-5V", "AVDD_-5V"):
             with self.subTest(negative=negative_name):
                 self.assertTrue(_has_negative_voltage(negative_name))
                 self.assertIsNone(_rail_voltage(negative_name))
 
-        self.assertFalse(_has_negative_voltage("PWR-5V"))
-        self.assertEqual(_rail_voltage("PWR-5V"), 5.0)
-        self.assertFalse(_has_negative_voltage("RAIL-3V3"))
-        self.assertAlmostEqual(_rail_voltage("RAIL-3V3") or 0.0, 3.3, places=4)
+        for unparsed_positive in ("AVDD-3.3", "VDD-1.8"):
+            with self.subTest(positive_without_v=unparsed_positive):
+                self.assertFalse(_has_negative_voltage(unparsed_positive))
+                self.assertIsNone(_rail_voltage(unparsed_positive))
+
+        for positive_name, expected in (
+            ("AVDD-3.3V", 3.3),
+            ("VDD-1V8", 1.8),
+            ("VCC-5V", 5.0),
+            ("PWR-5V", 5.0),
+            ("RAIL-3V3", 3.3),
+        ):
+            with self.subTest(positive=positive_name):
+                self.assertFalse(_has_negative_voltage(positive_name))
+                self.assertAlmostEqual(_rail_voltage(positive_name) or 0.0, expected, places=4)
 
 
 if __name__ == "__main__":

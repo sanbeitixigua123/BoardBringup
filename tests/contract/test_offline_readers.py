@@ -549,6 +549,31 @@ class Eprj3ReaderContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_project(regular_file, BoardSelector())
 
+    def test_eprj3_manifest_unit_takes_precedence_over_single_conflicting_record_unit(self) -> None:
+        mm_root = self.root / "mm_project"
+        project, pcb = _build_eprj3(mm_root)
+        manifest_path = project / "project.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["unit"] = "mm"
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        lines = [
+            '{"type":"NET","name":"GND","pad_ids":["P1"]}',
+            '{"type":"PAD","id":"P1","layer":"TopLayer","x":10,"y":20,"width":2,"height":2,"net":"GND","unit":"mil"}',
+        ]
+        pcb.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        raw = read_project(project, BoardSelector(pcb_uuid="pcb-alpha", board_name="SyntheticBoard"))
+        self.assertEqual(raw.unit, "mm")
+        self.assertTrue(any("conflicting coordinate units" in warning for warning in raw.warnings))
+
+    def test_eprj2_rejects_symlink_or_reparse_in_ancestor_directory(self) -> None:
+        ancestor = self.root / "linked_parent"
+        ancestor.mkdir()
+        db = _build_eprj2(ancestor)
+        selector = BoardSelector(pcb_uuid="pcb-alpha", board_name="SyntheticBoard")
+        with _simulated_symlink_entry(ancestor.absolute()), self.assertRaises(ValueError):
+            read_project(db, selector)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3465,13 +3465,11 @@ async function confirmSpec() {
       }
     });
   } finally {
-    if (gen === currentGeneration()) {
-      lockControls.forEach((control, index) => {
-        if (control.isConnected) {
-          control.disabled = priorDisabled[index];
-        }
-      });
-    }
+    lockControls.forEach((control, index) => {
+      if (control.isConnected) {
+        control.disabled = priorDisabled[index];
+      }
+    });
   }
   if (gen !== currentGeneration()) {
     return;

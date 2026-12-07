@@ -168,11 +168,14 @@ class ExecutionCoordinator:
         finally:
             stream.close()
 
+    def _drop_idempotency_locked(self, job_id: str) -> None:
+        for key, value in tuple(self._idempotency.items()):
+            if value[0] == job_id:
+                del self._idempotency[key]
+
     def _drop_idempotency(self, job_id: str) -> None:
         with self._mutex:
-            for key, value in tuple(self._idempotency.items()):
-                if value[0] == job_id:
-                    del self._idempotency[key]
+            self._drop_idempotency_locked(job_id)
 
     def _work(self) -> None:
         while True:
@@ -232,7 +235,13 @@ class ExecutionCoordinator:
                 with self._mutex:
                     self._pending_status.pop(job_id, None)
                     self._jobs[job_id] = self._jobs[job_id].model_copy(update={"status": "failed", "error": f"{type(error).__name__}: {error}"})
-                self._drop_idempotency(job_id)
+                    self._drop_idempotency_locked(job_id)
+            except BaseException as error:
+                with self._mutex:
+                    self._pending_status.pop(job_id, None)
+                    self._jobs[job_id] = self._jobs[job_id].model_copy(update={"status": "failed", "error": f"{type(error).__name__}: {error}"})
+                    self._drop_idempotency_locked(job_id)
+                raise
             finally:
                 self._queue.task_done()
 
@@ -251,6 +260,7 @@ class ExecutionCoordinator:
             if snap.status == "queued":
                 self._cancel[job_id].set()
                 snap = snap.model_copy(update={"status": "cancelled"})
+                self._drop_idempotency_locked(job_id)
             elif snap.status in ("running", "verifying", "cancelling"):
                 self._cancel[job_id].set()
                 snap = snap.model_copy(update={"status": "cancelling"})

@@ -19,7 +19,7 @@ def _has_negative_voltage(name: str) -> bool:
     upper = name.upper()
     return bool(re.search(
         r"(?:^|[^A-Z0-9.])-\s*\d+(?:\.\d+)?V?\d*"
-        r"|(?:^|[^A-Z0-9])(?:AVDD|DVDD|VDD|VCC|VSS|VEE|V)-\s*\d+(?:\.\d+)?V?\d*"
+        r"|(?:^|[^A-Z0-9])(?:VEE|VSS|VNEG|V)-\s*\d+(?:\.\d+)?V?\d*"
         r"|(?:^|[_-])N\d+(?:\.\d+)?V\d*\b",
         upper,
     ))

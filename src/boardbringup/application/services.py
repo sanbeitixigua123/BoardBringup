@@ -178,6 +178,7 @@ class BoardBringupService:
                         kind="dft_project", path=result.output_path, snapshot_id=result.output_snapshot_id,
                         source_grant_id=grant_id, expected_sha256=result.output_sha256,
                         board_name=apply_selector.board_name, pcb_uuid=apply_selector.pcb_uuid,
+                        workspace_id=workspace_id,
                     )
                 except ApplicationError as error:
                     raise ApplicationError(error.code, error.message, error.retryable, error.next_action,
@@ -248,6 +249,7 @@ class BoardBringupService:
                 return self.grants.register_artifact(
                     kind="workbench_html", path=path, snapshot_id=ir.snapshot_id,
                     source_grant_id=grant_id, expected_sha256=digest,
+                    workspace_id=workspace_id,
                 )
             except BaseException:
                 if file_info is not None and path.exists() and os.path.samestat(file_info, _check_chain(path).lstat()):

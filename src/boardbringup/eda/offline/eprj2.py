@@ -273,12 +273,15 @@ class Eprj2Reader:
 
     def read(self, project: Path, selector: BoardSelector) -> RawBoard:
         path = Path(project)
-        _reject_link_or_reparse(path)
-        if not path.exists():
+        candidate = path.absolute()
+        for node in (*reversed(candidate.parents), candidate):
+            _reject_link_or_reparse(node)
+        if not candidate.exists():
             raise FileNotFoundError(f"Project path does not exist: {path}")
-        if not path.is_file():
+        if not candidate.is_file():
             raise ValueError(".eprj2 reader requires a SQLite project file, not a directory")
-        resolved = path.resolve(strict=True)
+        resolved = candidate.resolve(strict=True)
+        _reject_link_or_reparse(resolved)
         # The mandated read-only URI keeps SQLite from creating or mutating files.
         uri = "file:" + urllib.parse.quote(resolved.as_posix()) + "?mode=ro"
         try:

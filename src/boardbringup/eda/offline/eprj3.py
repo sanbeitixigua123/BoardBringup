@@ -935,13 +935,13 @@ class Eprj3Reader:
             if declared is not None:
                 declared_units.add(declared)
         manifest_unit = _manifest_unit(manifest)
-        if len(declared_units) == 1:
-            unit = next(iter(declared_units))
-        elif manifest_unit is not None:
+        if manifest_unit is not None:
             unit = manifest_unit
+        elif len(declared_units) == 1:
+            unit = next(iter(declared_units))
         else:
             unit = "mil"
-        if len(declared_units) > 1:
+        if {declared for declared in declared_units if declared != unit} or len(declared_units) > 1:
             warnings.append(
                 "Records declare conflicting coordinate units; only records in the selected "
                 f"project unit ({unit}) were mapped"

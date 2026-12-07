@@ -268,6 +268,10 @@ def launch_from_uri(uri: str, *, dry_run: bool = False, desktop: DesktopAdapter 
         return {"mode": "reused", **fields, **address}
     try:
         child.terminate()
+        try:
+            child.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            child.kill()
     except OSError:
         pass
     return {"mode": "new", **fields, "pid": child.pid, "started": False}
