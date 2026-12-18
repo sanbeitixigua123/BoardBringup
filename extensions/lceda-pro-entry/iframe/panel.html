@@ -1,0 +1,2594 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>BoardBringup · 复刻新手焊接与通电助手</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --card-soft: #f8fbff;
+      --border: #d5e0ec;
+      --text: #13293d;
+      --muted: #51687e;
+      --primary: #14568d;
+      --primary-hover: #0e3f69;
+      --accent: #0f766e;
+      --accent-hover: #0b5c56;
+      --warn-bg: #fff8dc;
+      --warn-bd: #f59e0b;
+      --warn-fg: #78350f;
+      --ok-bg: #dcfce7;
+      --ok-bd: #22c55e;
+      --ok-fg: #14532d;
+      --err-bg: #fee2e2;
+      --err-bd: #ef4444;
+      --err-fg: #7f1d1d;
+      --info-bg: #e0f2fe;
+      --info-fg: #0c4a6e;
+      --purple-bg: #f3e8ff;
+      --purple-fg: #581c87;
+      --shadow: 0 2px 6px rgba(15, 44, 68, 0.05);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+    }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 16px;
+      background: linear-gradient(90deg, #0c2438 0%, #143d61 100%);
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(12, 36, 56, 0.16);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mark {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; border-radius: 8px;
+      background: #2f80ed; font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
+    }
+    .brand-title { font-weight: 700; font-size: 15px; }
+    .pill {
+      display: inline-block; padding: 2px 10px; border-radius: 999px;
+      font-size: 12px; background: rgba(255,255,255,0.16); color: #eef6ff;
+    }
+    .pill-demo { background: #f59e0b; color: #1c1917; font-weight: 700; }
+    .btn-ghost-dark {
+      border: 1px solid rgba(255,255,255,0.32);
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      padding: 6px 11px;
+      border-radius: 8px;
+      font: 600 12px/1.2 inherit;
+      cursor: pointer;
+    }
+    .btn-ghost-dark:hover { background: rgba(255,255,255,0.2); }
+
+    /* 新手速查折叠条 */
+    .quick-cheat {
+      background: #0f2c44;
+      color: #e2e8f0;
+      padding: 10px 16px;
+      border-bottom: 1px solid #1e4263;
+      font-size: 12px;
+    }
+    .cheat-grid {
+      max-width: 1020px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+    }
+    .cheat-item {
+      background: rgba(255,255,255,0.08);
+      border-radius: 8px; padding: 7px 10px;
+    }
+    .cheat-item strong { color: #93c5fd; display: block; margin-bottom: 2px; }
+
+    /* 4 步全局进度向导条 */
+    .stepper-wrap {
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+    }
+    .stepper {
+      max-width: 1020px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .step-node {
+      display: flex; align-items: flex-start; gap: 8px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s, background 0.15s, transform 0.1s;
+    }
+    .step-node:hover { border-color: #93c5fd; background: #f0f9ff; }
+    .step-num {
+      flex: 0 0 22px; height: 22px; border-radius: 999px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 800;
+      background: #dbeafe; color: #1e40af; margin-top: 1px;
+    }
+    .step-meta { min-width: 0; flex: 1; }
+    .step-name { font-size: 13px; font-weight: 700; line-height: 1.25; }
+    .step-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .step-node.is-active { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 2px rgba(37,99,235,0.12); }
+    .step-node.is-active .step-num { background: #14568d; color: #fff; }
+    .step-node.is-done { border-color: #86efac; background: #f0fdf4; }
+    .step-node.is-done .step-num { background: #16a34a; color: #fff; }
+    .step-node.is-alert { border-color: #fca5a5; background: #fef2f2; }
+    .step-node.is-alert .step-num { background: #dc2626; color: #fff; }
+    .step-node.is-locked { opacity: 0.78; }
+
+    .tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      padding: 10px 16px 0; background: #e6eef7; border-bottom: 1px solid var(--border);
+    }
+    .tabs-inner {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+      max-width: 1020px; width: 100%; margin: 0 auto;
+      grid-column: 1 / -1;
+    }
+    .tab-btn {
+      border: 1px solid var(--border); border-bottom: 0; background: #f2f6fb;
+      color: var(--muted); padding: 10px 14px; border-radius: 10px 10px 0 0;
+      font: 700 14px/1.3 inherit; cursor: pointer; text-align: left;
+    }
+    .tab-sub { display: block; font-size: 12px; font-weight: 400; margin-top: 2px; color: var(--muted); }
+    .tab-btn[aria-selected="true"] {
+      background: var(--bg); color: var(--primary);
+      border-color: var(--border); position: relative; top: 1px;
+    }
+    .status-bar {
+      padding: 7px 16px; background: #fff; border-bottom: 1px solid var(--border);
+      color: var(--muted); font-size: 12.5px;
+    }
+    .status-bar-inner { max-width: 1020px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
+    .status-bar.st-ok { background: #f0fdf4; color: #166534; }
+    .status-bar.st-warn { background: #fffbeb; color: #92400e; }
+    .status-bar.st-err { background: #fef2f2; color: #991b1b; }
+
+    .main { padding: 14px 16px 32px; max-width: 1020px; margin: 0 auto; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 15px 17px; margin-bottom: 13px;
+      box-shadow: var(--shadow);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 15px; color: #0f2c44; }
+    .hero-card {
+      background: linear-gradient(180deg, #ffffff 0%, #f3f9ff 100%);
+      border: 1px solid #bfd7ef;
+    }
+    .welcome-card {
+      background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 60%, #f0fdf4 100%);
+      border: 1.5px solid #93c5fd;
+    }
+    .stat-strip {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px; margin: 10px 0 12px;
+    }
+    .stat-box {
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 9px 12px; background: #fff;
+    }
+    .stat-num { font-size: 20px; font-weight: 800; line-height: 1.2; }
+    .stat-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .stat-write .stat-num { color: #b45309; }
+    .stat-reuse .stat-num { color: #15803d; }
+    .stat-skip .stat-num { color: #64748b; }
+
+    .copy-warn {
+      margin: 8px 0 10px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      color: #78350f;
+      font-size: 12.5px;
+    }
+    .action-alert {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--err-bg);
+      border: 1.5px solid var(--err-bd);
+      color: var(--err-fg);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .boundary-note {
+      margin: 8px 0 0;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #475569;
+      font-size: 12px;
+    }
+    .next-nudge {
+      margin-top: 12px; padding: 10px 13px; border-radius: 10px;
+      background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      font-size: 13px; font-weight: 600;
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      padding: 7px 13px; border-radius: 8px; font: 600 13px/1.2 inherit; cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: #eef4fa; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-accent:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-lg { padding: 10px 18px; font-size: 14px; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; font-weight: 600; }
+    .btn-red { background: #fff1f2; border-color: #fda4af; color: #9f1239; }
+    .btn-red:hover:not(:disabled) { background: #ffe4e6; }
+    .btn-blk { background: #f1f5f9; border-color: #94a3b8; color: #0f172a; }
+    .btn-blk:hover:not(:disabled) { background: #e2e8f0; }
+    .btn-warn { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
+    .btn-warn:hover:not(:disabled) { background: #fef3c7; }
+    .chip {
+      border: 1px solid var(--border); background: #f8fafc; color: var(--muted);
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+    }
+    .chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 6px;
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+    }
+    .b-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .b-info { background: var(--info-bg); color: var(--info-fg); }
+    .b-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .b-err { background: var(--err-bg); color: var(--err-fg); }
+    .b-purple { background: var(--purple-bg); color: var(--purple-fg); }
+
+    .banner {
+      padding: 12px 15px; border-radius: 12px; font-weight: 700; margin-bottom: 12px;
+      border: 1.5px solid transparent; font-size: 14px;
+    }
+    .banner-lock { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-bd); }
+    .banner-pass { background: var(--ok-bg); color: var(--ok-fg); border-color: var(--ok-bd); }
+    .banner-danger { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-bd); }
+
+    .progress-bar-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;
+    }
+    .prog-card {
+      background: #fff; border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .prog-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+    .prog-track { height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .prog-fill { height: 100%; width: 0%; border-radius: 999px; background: #2563eb; transition: width 0.25s; }
+    .prog-fill.is-ok { background: #16a34a; }
+    .prog-fill.is-err { background: #dc2626; }
+
+    /* 多地线内联快速选择引导卡 */
+    .multi-gnd-card {
+      background: #fffbeb;
+      border: 1.5px solid #f59e0b;
+      border-radius: 12px;
+      padding: 13px 16px;
+      margin-bottom: 13px;
+      box-shadow: var(--shadow);
+    }
+    .multi-gnd-card h3 { margin: 0 0 6px; font-size: 14.5px; color: #78350f; }
+    .multi-gnd-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px; margin-top: 8px;
+    }
+    .multi-gnd-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #fff; border: 1px solid #fde68a; border-radius: 8px; padding: 7px 10px;
+    }
+
+    /* 焊接防呆清单 */
+    .watch-card {
+      background: linear-gradient(180deg, #fffdf5 0%, #ffffff 100%);
+      border: 1px solid #f6d58b;
+    }
+    .watch-list {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 9px; margin-top: 10px;
+    }
+    .watch-item {
+      border: 1px solid #e7edf4; border-radius: 10px; padding: 9px 11px;
+      background: #fff; display: flex; flex-direction: column; gap: 5px;
+    }
+    .watch-item.is-checked { background: #f8fafc; opacity: 0.72; border-color: #cbd5e1; }
+    .watch-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .watch-ref { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
+    .watch-tip { font-size: 12.5px; color: #334155; margin: 0; }
+    .watch-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+
+    /* 核心手把手引导卡 + 万用表 SVG 图示 */
+    .step-box {
+      background: #f0f9ff; border: 1.5px solid #7dd3fc; border-radius: 12px;
+      padding: 15px 16px; margin-bottom: 13px;
+      box-shadow: var(--shadow);
+    }
+    .step-box.mode-voltage { background: #f0fdf4; border-color: #86efac; }
+    .step-box.mode-danger { background: #fef2f2; border-color: #fca5a5; }
+    .rec-layout {
+      display: grid; grid-template-columns: 208px 1fr; gap: 14px; align-items: start;
+    }
+    .meter-visual {
+      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px;
+      padding: 10px; text-align: center;
+    }
+    .meter-visual svg { width: 100%; max-width: 186px; height: auto; display: block; margin: 0 auto; }
+    .meter-caption { font-size: 11.5px; font-weight: 700; margin-top: 6px; }
+    .meter-caption.cap-stop { color: #b91c1c; }
+    .meter-caption.cap-go { color: #15803d; }
+
+    .step-tag {
+      display: inline-block; background: #0284c7; color: #fff;
+      font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 999px; margin-bottom: 6px;
+    }
+    .step-box.mode-voltage .step-tag { background: #15803d; }
+    .step-box.mode-danger .step-tag { background: #dc2626; }
+    .step-title { font-size: 16px; font-weight: 800; margin: 2px 0 6px; color: #0f2c44; }
+    .meter-tip {
+      background: #fff; border: 1px dashed #38bdf8; border-radius: 8px;
+      padding: 8px 11px; margin: 8px 0 10px; font-size: 13px;
+    }
+    .step-box.mode-voltage .meter-tip { border-color: #4ade80; }
+    .safety-confirm {
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 12px; border-radius: 9px; margin: 8px 0 10px;
+      background: #fff7db; border: 1.5px solid #f59e0b; color: #78350f;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .safety-confirm.is-confirmed {
+      background: #ecfdf5; border-color: #22c55e; color: #14532d;
+    }
+    .safety-confirm.needs-attention {
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35);
+      border-color: #ef4444;
+    }
+    .power-on-tips {
+      padding: 9px 12px; border-radius: 9px; margin: 8px 0 10px;
+      background: #dcfce7; border: 1px solid #86efac; color: #14532d;
+      font-size: 12.5px;
+    }
+    .note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+    .table-wrap { overflow-x: auto; max-height: 280px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #e7edf4; text-align: left; vertical-align: top; }
+    th { position: sticky; top: 0; background: #eef4fa; font-size: 12px; color: var(--muted); z-index: 1; white-space: nowrap; }
+    tr.row-bad { background: #fff7f7; }
+    tr.row-ok { background: #f8fff9; }
+    input[type="text"], input[type="number"], input[type="search"], select {
+      border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px;
+      font: 13px inherit; color: var(--text); background: #fff;
+    }
+    details {
+      background: #fafcfe; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; margin-top: 10px;
+    }
+    summary { cursor: pointer; font-weight: 700; color: var(--primary); }
+    .hint-list { margin: 5px 0 0; padding-left: 18px; font-size: 12.5px; color: #334155; }
+    .hint-list li { margin: 3px 0; }
+    .hint-list-muted { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: #64748b; }
+    .hint-list-muted li { margin: 2px 0; }
+    .suspect-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .gate-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+      gap: 8px; margin-top: 12px;
+    }
+    .gate-item { border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; background: #fafcfe; }
+    .gate-head { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .gate-head strong { font-size: 13px; white-space: nowrap; }
+    .nowrap { white-space: nowrap; }
+    .stage-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: #f8fafc; font-size: 12px;
+    }
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+
+    @media (max-width: 780px) {
+      .stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rec-layout { grid-template-columns: 1fr; }
+      .stat-strip, .progress-bar-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">BB</span>
+      <span class="brand-title">BoardBringup · 复刻新手助手</span>
+      <span id="ctx-badge" class="pill">正在连接嘉立创 EDA…</span>
+      <span id="demo-badge" class="pill pill-demo hidden">演示预览模式</span>
+    </div>
+    <div class="row">
+      <button id="btn-cheat" class="btn-ghost-dark" type="button" aria-expanded="false">万用表速查</button>
+      <button id="btn-exit-demo" class="btn-ghost-dark hidden" type="button">退出演示</button>
+      <button id="btn-scan" class="btn btn-primary" type="button">重新检查当前板子</button>
+    </div>
+  </header>
+
+  <div id="quick-cheat" class="quick-cheat hidden">
+    <div class="cheat-grid">
+      <div class="cheat-item">
+        <strong>1. 红黑表笔插孔</strong>
+        红笔插 <b>VΩmA</b>，黑笔插 <b>COM</b>（别插到 10A 大电流孔）。
+      </div>
+      <div class="cheat-item">
+        <strong>2. 断电电阻档 / 蜂鸣档</strong>
+        必须拔掉 USB 和电池！显示 <b>OL（无穷大/没短路）</b> 或 <b>1.</b> 或没长响 = 安全。
+      </div>
+      <div class="cheat-item">
+        <strong>3. 通电直流电压档 (V⎓ 20V)</strong>
+        先过防短路再插电！黑笔按地线，红笔戳测点，读数在标称 ±5% 内正常；读到负值多半是红黑表笔接反。
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局 4 步进度向导条 -->
+  <div class="stepper-wrap" aria-label="复刻防冒烟 4 步进度">
+    <div class="stepper">
+      <button id="step-1" class="step-node is-active" type="button">
+        <span class="step-num">1</span>
+        <span class="step-meta">
+          <div class="step-name">打板前加测点</div>
+          <div id="step-1-desc" class="step-desc">等待检查电源线</div>
+        </span>
+      </button>
+      <button id="step-2" class="step-node" type="button">
+        <span class="step-num">2</span>
+        <span class="step-meta">
+          <div class="step-name">核对易焊反元件</div>
+          <div id="step-2-desc" class="step-desc">防呆极性检查</div>
+        </span>
+      </button>
+      <button id="step-3" class="step-node" type="button">
+        <span class="step-num">3</span>
+        <span class="step-meta">
+          <div class="step-name">断电测短路</div>
+          <div id="step-3-desc" class="step-desc">严禁插电先排雷</div>
+        </span>
+      </button>
+      <button id="step-4" class="step-node is-locked" type="button">
+        <span class="step-num">4</span>
+        <span class="step-meta">
+          <div class="step-name">通电查电压</div>
+          <div id="step-4-desc" class="step-desc">通过第 3 步解锁</div>
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <nav class="tabs" role="tablist" aria-label="你现在处于哪一步">
+    <div class="tabs-inner">
+      <button id="tab-dft" class="tab-btn" type="button" role="tab" aria-selected="true">
+        ① 还没打板 · 留好万用表测点
+        <span class="tab-sub">帮电源线自动加好戳的圆焊盘，方便以后查故障</span>
+      </button>
+      <button id="tab-bringup" class="tab-btn" type="button" role="tab" aria-selected="false">
+        ② 板子回来了 · 防冒烟焊接与通电
+        <span class="tab-sub">先核对极性防呆，再拔电查短路，最后通电测电压给修板建议</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="status-bar" class="status-bar" role="status" aria-live="polite">
+    <div class="status-bar-inner">
+      <span id="status-text">正在读取你当前打开的 PCB 板子…</span>
+    </div>
+  </div>
+
+  <main class="main">
+    <!-- 无 EDA 时的暖心引导 + 内置演示模式 -->
+    <section id="no-eda-card" class="card welcome-card hidden">
+      <h2>欢迎来到 BoardBringup · 复刻新手助手</h2>
+      <p style="margin:4px 0 10px">你现在是在普通浏览器中打开的，还没连上嘉立创 EDA 画布。平时请在嘉立创 EDA 顶部菜单点击 <strong>BoardBringup → 打开新手助手</strong> 直接操作自己的板子。</p>
+      <p class="note" style="margin:0 0 12px">想先花 10 秒体验一下“打板前加测点 → 焊接防呆 → 断电防短路 → 通电排障修板”完整流程？点下面按钮即可加载内置演示板卡（纯本地运行，不联网）：</p>
+      <div class="row">
+        <button id="btn-start-demo" class="btn btn-primary btn-lg" type="button">▶ 体验演示板卡（ESP32-S3 开源扩展板）</button>
+      </div>
+    </section>
+
+    <!-- 在 EDA 里但当前不是 PCB 标签页 -->
+    <section id="need-pcb-card" class="card hidden">
+      <h2>先打开你要复刻的 PCB 板子</h2>
+      <p id="need-pcb-msg" class="note"></p>
+      <div id="pcb-list" class="row" style="margin-top:10px"></div>
+    </section>
+
+    <!-- ==================== ① 还没打板：自动加万用表测点 ==================== -->
+    <section id="panel-dft" role="tabpanel" aria-labelledby="tab-dft">
+      <div class="card hero-card">
+        <h2>一句话体检结果</h2>
+        <p class="note" style="margin:0 0 6px;color:#334155"><strong>什么是“测点”？</strong>就是留在电路板正面、专门给万用表金属笔尖戳的圆形小焊盘，回板排障时不用冒险去戳密密麻麻的芯片细脚。</p>
+        <p id="dft-hero-summary" style="margin:4px 0 10px;font-size:14px">正在帮你检查这块板子的电源线好不好用万用表测量…</p>
+
+        <div id="dft-stat-strip" class="stat-strip hidden">
+          <div class="stat-box stat-write">
+            <div id="stat-write-num" class="stat-num">0</div>
+            <div class="stat-lbl">建议新加圆测点</div>
+          </div>
+          <div class="stat-box stat-reuse">
+            <div id="stat-reuse-num" class="stat-num">0</div>
+            <div class="stat-lbl">已经有地方直接戳</div>
+          </div>
+          <div class="stat-box stat-skip">
+            <div id="stat-skip-num" class="stat-num">0</div>
+            <div class="stat-lbl">太挤/满铜已安全跳过</div>
+          </div>
+        </div>
+
+        <div class="copy-warn">
+          ⚠️ <strong>改动提醒：</strong>一键加测点会直接修改你当前打开的 PCB 画布（未点“保存”前不会覆盖磁盘原文件）。为稳妥起见，正式修改开源工程前建议先在嘉立创 EDA 里<strong>另存一份副本</strong>。
+        </div>
+
+        <div class="row">
+          <button id="btn-apply" class="btn btn-primary btn-lg" type="button" disabled>一键给电源线加测点（自动跑 4 项安全检查）</button>
+          <button id="btn-undo" class="btn" type="button" disabled>撤销本次插件加点</button>
+          <button id="btn-save" class="btn" type="button">保存当前板子</button>
+        </div>
+        <p id="undo-scope-note" class="note">加完后会自动执行 4 项安全检查（位置核对、断开飞线、板子设计规则检查、测试点清单）；若未通过会自动尝试回滚并如实汇报是否清空，若提示有残留请按 Ctrl+Z 核查画布。</p>
+        <div id="dft-action-alert" class="action-alert hidden"></div>
+        <div id="gate-grid" class="gate-grid hidden"></div>
+
+        <div id="dft-next-nudge" class="next-nudge hidden">
+          <span>✅ 电源线都已经留好测点！等板子打回来焊好后，切到第 ② 步手把手防冒烟通电。</span>
+          <button id="btn-go-bringup" class="btn btn-accent btn-sm" type="button">去 ② 防冒烟焊接与通电 →</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <h2 style="margin:0">这几条重要线路的测点情况（点按钮在板子上直接标出来）</h2>
+          <span id="dft-count" class="note" style="margin:0"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>线路名称</th>
+                <th>怎么测</th>
+                <th>大白话说明</th>
+                <th style="width:132px">带我看位置</th>
+              </tr>
+            </thead>
+            <tbody id="dft-tbody"></tbody>
+          </table>
+        </div>
+
+        <details>
+          <summary>高级选项（默认只盯电源线和地线；想折腾全部信号线再展开）</summary>
+          <div class="row" style="margin-top:10px">
+            <button id="preset-power" class="btn btn-accent btn-sm" type="button">推荐：只给电源线加专用圆测点</button>
+            <button id="preset-all" class="btn btn-sm" type="button">检查整块板子的全部线路</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <label><input type="checkbox" class="lvl-chk" value="L0" checked> 用已有专用圆测点</label>
+            <label><input type="checkbox" class="lvl-chk" value="L1"> 直接戳现有普通大焊盘</label>
+            <label><input type="checkbox" class="lvl-chk" value="L3" checked> 在空旷走线上直加圆测点</label>
+            <label><input type="checkbox" class="lvl-chk" value="L4" checked> 引短线加圆测点+印编号</label>
+            <label><input type="checkbox" id="chk-prefer-reuse" checked> 已有测点就不重复加</label>
+            <label><input type="checkbox" id="chk-only-power" checked> 只看电源和地线</label>
+            <button id="btn-replan" class="btn btn-primary btn-sm" type="button">按此重新检查</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="chip" type="button" data-filter="all" aria-pressed="true">全部</button>
+            <button class="chip" type="button" data-filter="write" aria-pressed="false">建议新加测点</button>
+            <button class="chip" type="button" data-filter="reuse" aria-pressed="false">已经有地方戳</button>
+            <button class="chip" type="button" data-filter="refused" aria-pressed="false">太挤自动跳过</button>
+            <input id="dft-search" type="search" placeholder="搜索线路名…" style="min-width:170px">
+          </div>
+          <p id="board-stats-line" class="note" style="margin-top:8px"></p>
+        </details>
+      </div>
+    </section>
+
+    <!-- ==================== ② 板子回来了：手把手焊接与防冒烟通电 ==================== -->
+    <section id="panel-bringup" class="hidden" role="tabpanel" aria-labelledby="tab-bringup">
+      <div id="power-gate-banner" class="banner banner-lock">正在读取板子上的电源线…</div>
+
+      <!-- 多地线防卡死内联引导卡（检测到多个地线未指定参考地时自动出现） -->
+      <div id="multi-gnd-card" class="multi-gnd-card hidden">
+        <div class="row" style="justify-content:space-between">
+          <h3>🧭 这块板子有多条地线：先选一下黑表笔要接哪条地线</h3>
+          <div id="multi-gnd-quick" class="row"></div>
+        </div>
+        <p class="note" style="color:#92400e;margin:2px 0 4px">普通开源板一般选主地线（如 GND）即可；选完下面立刻会出现下一步测量卡片：</p>
+        <div id="multi-gnd-grid" class="multi-gnd-grid"></div>
+      </div>
+
+      <!-- 双进度条 -->
+      <div id="bringup-progress-row" class="progress-bar-row hidden">
+        <div class="prog-card">
+          <div class="prog-head">
+            <span>第 3 步 · 断电防短路排查</span>
+            <span id="prog-res-text">0 / 0</span>
+          </div>
+          <div class="prog-track"><div id="prog-res-fill" class="prog-fill"></div></div>
+        </div>
+        <div class="prog-card">
+          <div class="prog-head">
+            <span>第 4 步 · 通电电压检查</span>
+            <span id="prog-volt-text">0 / 0</span>
+          </div>
+          <div class="prog-track"><div id="prog-volt-fill" class="prog-fill"></div></div>
+        </div>
+      </div>
+
+      <!-- 新手焊接防呆清单（极性/密脚易焊反元件） -->
+      <div id="watchlist-card" class="card watch-card">
+        <div class="row" style="justify-content:space-between">
+          <div class="row">
+            <h2 style="margin:0">🧲 焊接防呆清单 · 这些元件最容易焊反或连锡</h2>
+            <span id="watchlist-badge" class="badge b-warn">检测中…</span>
+          </div>
+          <button id="btn-toggle-watchlist" class="btn btn-sm" type="button">收起清单</button>
+        </div>
+        <p id="watchlist-sub" class="note">通电前花 15 秒对着画布核对关键元件方向与焊脚（自动识别结果请对照板子丝印复核），焊好一个勾一个：</p>
+        <div id="watchlist-body" class="watch-list"></div>
+      </div>
+
+      <!-- 核心引导卡：小白只看这一张卡片就能一步步做完 -->
+      <div id="rec-box" class="step-box hidden">
+        <div class="rec-layout">
+          <!-- 左侧：万用表档位直观内联 SVG 示意图 -->
+          <div class="meter-visual" aria-label="万用表档位与表笔插孔示意图">
+            <!-- 电阻/蜂鸣档 SVG -->
+            <svg id="svg-meter-ohm" viewBox="0 0 180 164" role="img" aria-label="万用表拧到电阻或蜂鸣档，板子必须断电">
+              <rect x="16" y="4" width="148" height="156" rx="16" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+              <rect x="28" y="14" width="124" height="40" rx="6" fill="#e2e8f0"/>
+              <text x="34" y="25" font-size="8.5" font-weight="700" fill="#475569">Ω / 蜂鸣档</text>
+              <text x="90" y="46" text-anchor="middle" font-size="16" font-weight="800" fill="#0f172a">OL / 1.</text>
+              <circle cx="90" cy="90" r="26" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+              <text x="44" y="79" font-size="10" fill="#94a3b8">V⎓</text>
+              <text x="122" y="79" font-size="11" font-weight="800" fill="#fbbf24">Ω 🔊</text>
+              <line x1="90" y1="90" x2="111" y2="78" stroke="#fbbf24" stroke-width="4.5" stroke-linecap="round"/>
+              <circle cx="90" cy="90" r="4.5" fill="#f8fafc"/>
+              <circle cx="62" cy="132" r="7.5" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>
+              <text x="62" y="151" text-anchor="middle" font-size="9" font-weight="700" fill="#cbd5e1">黑 COM</text>
+              <circle cx="118" cy="132" r="7.5" fill="#dc2626" stroke="#fca5a5" stroke-width="2"/>
+              <text x="118" y="151" text-anchor="middle" font-size="9" font-weight="700" fill="#fca5a5">红 VΩmA</text>
+            </svg>
+            <!-- 直流电压档 SVG -->
+            <svg id="svg-meter-volt" class="hidden" viewBox="0 0 180 164" role="img" aria-label="万用表拧到直流电压 20V 档">
+              <rect x="16" y="4" width="148" height="156" rx="16" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+              <rect x="28" y="14" width="124" height="40" rx="6" fill="#dcfce7"/>
+              <text x="34" y="25" font-size="8.5" font-weight="700" fill="#166534">V⎓ 直流电压</text>
+              <text x="90" y="46" text-anchor="middle" font-size="16" font-weight="800" fill="#14532d">DC 20V</text>
+              <circle cx="90" cy="90" r="26" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+              <text x="36" y="79" font-size="11" font-weight="800" fill="#4ade80">V⎓20</text>
+              <text x="122" y="79" font-size="10" fill="#94a3b8">Ω</text>
+              <line x1="90" y1="90" x2="69" y2="78" stroke="#4ade80" stroke-width="4.5" stroke-linecap="round"/>
+              <circle cx="90" cy="90" r="4.5" fill="#f8fafc"/>
+              <circle cx="62" cy="132" r="7.5" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>
+              <text x="62" y="151" text-anchor="middle" font-size="9" font-weight="700" fill="#cbd5e1">黑 COM</text>
+              <circle cx="118" cy="132" r="7.5" fill="#dc2626" stroke="#fca5a5" stroke-width="2"/>
+              <text x="118" y="151" text-anchor="middle" font-size="9" font-weight="700" fill="#fca5a5">红 VΩmA</text>
+            </svg>
+            <!-- 完成/诊断状态 SVG -->
+            <svg id="svg-meter-done" class="hidden" viewBox="0 0 180 156" role="img" aria-label="检查完成状态图示">
+              <circle id="svg-done-circle" cx="90" cy="74" r="46" fill="#dcfce7" stroke="#22c55e" stroke-width="4"/>
+              <path id="svg-done-check" d="M68 75 L84 91 L115 58" fill="none" stroke="#15803d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+              <text id="svg-done-text" x="90" y="142" text-anchor="middle" font-size="13" font-weight="800" fill="#14532d">供电全部体检通过</text>
+            </svg>
+            <div id="meter-caption" class="meter-caption cap-stop">❌ 严禁插 USB 或电池</div>
+          </div>
+
+          <!-- 右侧：当前步骤具体指令 -->
+          <div>
+            <span id="rec-step-tag" class="step-tag">现在请你做这一步</span>
+            <div id="rec-title" class="step-title"></div>
+            <div id="rec-meter-tip" class="meter-tip"></div>
+            <p id="rec-reason" style="margin:0 0 10px;font-size:13px"></p>
+
+            <div id="rec-locate-row" class="row" style="margin-bottom:10px">
+              <button id="btn-rec-locate" class="btn btn-red" type="button">🔴 在板子上亮出红表笔位置</button>
+              <button id="btn-rec-locate-gnd" class="btn btn-blk" type="button">⚫ 在板子上亮出黑表笔（地线）位置</button>
+            </div>
+
+            <!-- 断电前防呆确认条（仅电阻阶段显示） -->
+            <label id="power-off-confirm-row" class="safety-confirm hidden">
+              <input id="chk-power-off" type="checkbox">
+              <span id="power-off-label">🔌 我已拔掉 USB / 电池，确认板子完全断电（带电测电阻会烧万用表保险丝）</span>
+            </label>
+
+            <!-- 通电解锁温馨提示（仅电压阶段显示） -->
+            <div id="power-on-tips-row" class="power-on-tips hidden">
+              🔓 <strong>防短路全部通过，现在可以插电了！</strong> 插电后先用手指轻摸 2 秒电源芯片，不烫手再放心测电压；有可调电源建议先限流 0.2A–0.5A。
+            </div>
+
+            <!-- 快捷一键录入（解决小白不知道 OL 填什么的问题） -->
+            <div id="quick-res-row" class="row" style="padding-top:8px;border-top:1px solid #bae6fd">
+              <button id="btn-quick-ol" class="btn btn-accent" type="button">✅ 万用表显示 OL（无穷大）/ 没响（没短路，安全）</button>
+              <button id="btn-quick-short" class="btn btn-red" type="button">⚠️ 蜂鸣器长响 / 接近 0Ω（疑似短路）</button>
+              <span class="note" style="margin:0">或直接在下面填万用表具体数字</span>
+            </div>
+
+            <!-- 通用读数输入框 -->
+            <div class="row" style="margin-top:10px">
+              <label>线路
+                <select id="obs-net"></select>
+              </label>
+              <label>测的是
+                <select id="obs-kind">
+                  <option value="resistance">断电电阻（防短路）</option>
+                  <option value="voltage">通电电压（查供电）</option>
+                </select>
+              </label>
+              <label>屏幕数字
+                <input id="obs-val" type="number" step="any" placeholder="如 1200" style="width:124px">
+              </label>
+              <label>单位
+                <select id="obs-unit">
+                  <option value="ohm" data-kind="resistance">Ω (欧姆)</option>
+                  <option value="kohm" data-kind="resistance">kΩ (千欧)</option>
+                  <option value="V" data-kind="voltage">V (伏特)</option>
+                  <option value="mV" data-kind="voltage">mV (毫伏)</option>
+                </select>
+              </label>
+              <button id="btn-add-obs" class="btn btn-primary" type="button">提交读数</button>
+              <button id="btn-clear-obs" class="btn btn-sm" type="button">全部重测</button>
+            </div>
+            <p id="obs-guard-msg" class="note"></p>
+            <div id="safety-boundary-note" class="boundary-note">
+              安全边界说明：OL（无穷大）/ 蜂鸣不长响及 50Ω 仅作为防明显短路的初筛参考（板子大电容充电时蜂鸣档可能会“嘀”一声瞬响后消失，属正常现象），不是绝对安全认证；若读数飘忽或不确定，切勿急着插电。
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 全部正常 / 修板建议卡片 -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:4px">
+          <h2 style="margin:0">各路电源检查结果与大白话修板建议</h2>
+          <button id="btn-export-html" class="btn btn-sm" type="button">导出离线检查单（带去焊接台）</button>
+        </div>
+        <p class="note" style="margin:0 0 8px">自动识别的电源线和标称电压请对照板子丝印/原理图复核，如需补充或修改可在下方调整。</p>
+        <div class="table-wrap" style="max-height:330px">
+          <table>
+            <thead>
+              <tr>
+                <th>电源线</th>
+                <th>断电阻值</th>
+                <th>通电电压</th>
+                <th>结果</th>
+                <th>大白话修板建议</th>
+                <th style="width:116px">亮出位置</th>
+              </tr>
+            </thead>
+            <tbody id="domain-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 没识别出电源线时的手动添加入口 + 高级参数折叠 -->
+      <div class="card">
+        <h2>没找到你想测的电源线？（兼容各种开源板命名）</h2>
+        <div class="row">
+          <label>从板子线路里挑一条
+            <select id="add-net-select" style="min-width:160px"></select>
+          </label>
+          <label>正常应该是多少伏 (V)
+            <input id="add-net-volt" type="number" step="any" placeholder="如 5 或 3.3" style="width:105px">
+          </label>
+          <label>类型
+            <select id="add-net-role">
+              <option value="input">外部输入电（如 USB 5V / 电池）</option>
+              <option value="output" selected>板子转换出的电（如 3.3V / 1.8V）</option>
+            </select>
+          </label>
+          <button id="btn-add-rail" class="btn btn-primary btn-sm" type="button">加进检查清单</button>
+        </div>
+
+        <details id="spec-details">
+          <summary>推荐焊接顺序 &amp; 修改电源参数（参考地 / 正常电压 / 报警阻值）</summary>
+          <p class="note" style="margin:8px 0 6px">新手复刻建议「先焊电源部分 → 测完正常 → 再焊主控芯片和外围」，能省去 80% 返工：</p>
+          <div id="stage-list" class="row" style="margin-bottom:10px"></div>
+          <div id="unresolved-note" class="note" style="color:#9a3412;margin-bottom:6px;font-weight:600"></div>
+          <div class="table-wrap" style="max-height:190px">
+            <table>
+              <thead>
+                <tr>
+                  <th>电源线</th>
+                  <th>类型</th>
+                  <th>正常电压 (V)</th>
+                  <th>允许误差 (%)</th>
+                  <th>短路红线 (Ω)</th>
+                  <th>黑表笔地线</th>
+                  <th>检查</th>
+                </tr>
+              </thead>
+              <tbody id="spec-tbody"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var RPC_CHANNEL = "boardbringup_rpc_v2";
+      var REQ_TOPIC = "boardbringup_req_v2";
+      var RES_TOPIC = "boardbringup_res_v2";
+      var TAB_TOPIC = "boardbringup_switch_tab";
+
+      var state = {
+        activeTab: "dft",
+        filter: "all",
+        search: "",
+        allNets: [],
+        summary: null,
+        plan: null,
+        spec: null,
+        bringup: null,
+        watchlist: [],
+        checkedWatchRefs: Object.create(null),
+        watchlistCollapsed: false,
+        powerOffConfirmed: false,
+        observations: [],
+        completedStages: [],
+        pendingReq: Object.create(null),
+        pubSubReady: false,
+        reqSeq: 0,
+        bringupSeq: 0,
+        bringupLoading: false,
+        canUndo: false,
+        demoMode: false,
+        demoApplied: false,
+        lastGates: []
+      };
+
+      function byId(id) { return document.getElementById(id); }
+      function clearEl(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+      function mk(tag, cls, txt) {
+        var el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (txt !== undefined && txt !== null) el.textContent = String(txt);
+        return el;
+      }
+
+      function setStatus(msg, tone) {
+        var bar = byId("status-bar");
+        bar.className = "status-bar" + (tone ? (" st-" + tone) : "");
+        byId("status-text").textContent = msg;
+      }
+
+      /* ==================== 内置纯本地演示宿主（无 EDA 时体验完整流程） ==================== */
+      function buildDemoWatchlist() {
+        return [
+          {
+            ref: "U1", value: "AMS1117-3.3", footprint: "SOT-223", category: "regulator", risk: "high",
+            tip: "稳压芯片极易焊反！大散热片（中间脚）通常是 3.3V 输出，核对丝印外框别贴反，相邻脚别连锡。",
+            pad_ids: ["demo-pad-u1-1", "demo-pad-u1-2", "demo-pad-u1-3"], x: 420, y: 260
+          },
+          {
+            ref: "D1", value: "SS34 肖特基二极管", footprint: "SMA", category: "diode_led", risk: "high",
+            tip: "二极管有正负极！元件上有白条的一头（负极）必须对准板子丝印的竖线/斜边。",
+            pad_ids: ["demo-pad-d1-1", "demo-pad-d1-2"], x: 240, y: 260
+          },
+          {
+            ref: "C1", value: "10uF 钽电容", footprint: "CASE-A", category: "capacitor", risk: "high",
+            tip: "钽电容焊反通电会直接炸裂冒烟！外壳深色横杠是正极（+），请对准板子“+”号丝印。",
+            pad_ids: ["demo-pad-c1-1", "demo-pad-c1-2"], x: 510, y: 260
+          },
+          {
+            ref: "J1", value: "TYPE-C-16P", footprint: "USB-C-SMD", category: "connector", risk: "high",
+            tip: "Type-C 接口引脚极密！焊完务必用放大镜或手机微距检查 VBUS 与 GND 引脚间有没有连锡。",
+            pad_ids: ["demo-pad-j1-1", "demo-pad-j1-2"], x: 110, y: 260
+          },
+          {
+            ref: "U2", value: "ESP32-S3-WROOM-1", footprint: "ESP32-S3-MOD", category: "ic", risk: "medium",
+            tip: "主控模块建议等第 4 步测完 3.3V 正常后再焊，注意天线朝向伸出板边方向。",
+            pad_ids: ["demo-pad-u2-1", "demo-pad-u2-2"], x: 740, y: 310
+          }
+        ];
+      }
+
+      function buildDemoSpec() {
+        return {
+          board_name: "ESP32-S3_开源扩展板_演示",
+          pcb_uuid: "demo-pcb-001",
+          grounds: ["GND"],
+          rails: [
+            { net_name: "USB_5V", role: "input", nominal_voltage_v: 5.0, tolerance_pct: 5.0, min_gnd_resistance_ohm: 50.0, ground_net: "GND", included: true },
+            { net_name: "SYS_3V3", role: "output", nominal_voltage_v: 3.3, tolerance_pct: 5.0, min_gnd_resistance_ohm: 50.0, ground_net: "GND", included: true }
+          ],
+          stages: [
+            { stage_id: "power_input", label: "阶段 1 · USB 输入接口与防反接", net_names: ["USB_5V"], component_refs: ["J1", "D1"] },
+            { stage_id: "regulators", label: "阶段 2 · 3.3V 稳压芯片与滤波电容", net_names: ["SYS_3V3"], component_refs: ["U1", "C1"] },
+            { stage_id: "control_feedback", label: "阶段 3 · ESP32-S3 主控与外围", net_names: [], component_refs: ["U2"] }
+          ],
+          unresolved: [],
+          soldering_watchlist: buildDemoWatchlist()
+        };
+      }
+
+      function buildDemoPlan(opts) {
+        var applied = state.demoApplied;
+        var onlyPower = !opts || opts.onlyPowerRails !== false;
+        var allowL1 = opts && Array.isArray(opts.allowLevels) && opts.allowLevels.indexOf("L1") >= 0;
+        var decisions = [
+          {
+            net_name: "GND", level: "L0", action: "reuse_l0", layer: "TopLayer", x: 180, y: 150,
+            target_ids: ["demo-tp-gnd"], write_item: null
+          },
+          applied
+            ? { net_name: "USB_5V", level: "L0", action: "reuse_l0", layer: "TopLayer", x: 290, y: 210, target_ids: ["demo-tp-5v"], write_item: null }
+            : { net_name: "USB_5V", level: "L3", action: "add_l3", layer: "TopLayer", x: 290, y: 210, target_ids: ["demo-trk-5v"], write_item: { testpoint: { id: "plan-tp-1", net: "USB_5V", layer: "TopLayer", x: 290, y: 210, pad_diameter_mil: 40 } } },
+          applied
+            ? { net_name: "SYS_3V3", level: "L0", action: "reuse_l0", layer: "TopLayer", x: 560, y: 210, target_ids: ["demo-tp-3v3"], write_item: null }
+            : { net_name: "SYS_3V3", level: "L4", action: "add_l4", layer: "TopLayer", x: 560, y: 210, target_ids: ["demo-pad-u1-2"], write_item: { testpoint: { id: "plan-tp-2", net: "SYS_3V3", layer: "TopLayer", x: 560, y: 210, pad_diameter_mil: 40 } } }
+        ];
+        var refusals = [];
+        if (!onlyPower) {
+          if (allowL1) {
+            decisions.push({ net_name: "GPIO_TX", level: "L1", action: "reuse_l1", layer: "TopLayer", x: 640, y: 420, target_ids: ["demo-pad-tx"], write_item: null });
+          } else {
+            refusals.push({ net_name: "GPIO_TX", reason_code: "POUR_COLLISION", zh_reason: "这条线周围铺满了铜皮，为避免破坏覆铜和报设计规则错误（DRC），已自动跳过" });
+          }
+        } else {
+          refusals.push({ net_name: "VCC_1V8", reason_code: "POUR_COLLISION", zh_reason: "这条线周围铺满了铜皮，为避免破坏覆铜和报设计规则错误（DRC），已自动跳过" });
+        }
+        var writeTps = applied ? [] : [
+          { id: "plan-tp-1", net: "USB_5V", layer: "TopLayer", x: 290, y: 210, pad_diameter_mil: 40 },
+          { id: "plan-tp-2", net: "SYS_3V3", layer: "TopLayer", x: 560, y: 210, pad_diameter_mil: 40 }
+        ];
+        var reuseCnt = decisions.filter(function (d) { return d.action === "reuse_l0" || d.action === "reuse_l1"; }).length;
+        return {
+          board_name: "ESP32-S3_开源扩展板_演示",
+          pcb_uuid: "demo-pcb-001",
+          summary: { total_nets: decisions.length + refusals.length, reuse_count: reuseCnt, write_count: decisions.length - reuseCnt, refused_count: refusals.length },
+          decisions: decisions,
+          refusals: refusals,
+          write_plan: { pad_diameter_mil: 40, testpoints: writeTps, tracks: [], silkscreen: [] }
+        };
+      }
+
+      function demoConvertUnit(val, unit, kind) {
+        if (typeof val !== "number" || !Number.isFinite(val)) return null;
+        if (kind === "resistance") {
+          if (unit === "kohm") return val * 1000;
+          if (unit === "Mohm") return val * 1000000;
+          return val;
+        }
+        return unit === "mV" ? val * 0.001 : val;
+      }
+
+      function evaluateDemoBringup(spec, observations, completedStages) {
+        var rails = (spec && Array.isArray(spec.rails) ? spec.rails : []).filter(function (r) { return r.included !== false; });
+        var latestRes = Object.create(null);
+        var latestVolt = Object.create(null);
+        (observations || []).forEach(function (o) {
+          if (!o || !o.net_name) return;
+          var base = demoConvertUnit(Number(o.value), o.unit, o.kind);
+          if (base === null) return;
+          if (o.kind === "resistance") latestRes[o.net_name] = { ohm: base, isOl: !!o.is_ol };
+          else if (o.kind === "voltage") latestVolt[o.net_name] = { v: base };
+        });
+        var inputOk = false;
+        rails.forEach(function (r) {
+          if (r.role === "input" && latestVolt[r.net_name] && r.nominal_voltage_v) {
+            var tol = Number(r.tolerance_pct) || 5;
+            var v = latestVolt[r.net_name].v;
+            if (v >= r.nominal_voltage_v * (1 - tol / 100) && v <= r.nominal_voltage_v * (1 + tol / 100)) inputOk = true;
+          }
+        });
+        var missingRes = [];
+        var failedRes = [];
+        var domains = rails.map(function (r) {
+          var minOhm = Number(r.min_gnd_resistance_ohm) || 50;
+          var resE = latestRes[r.net_name];
+          var voltE = latestVolt[r.net_name];
+          var status = "candidate";
+          var note = "还没测断电电阻，请先用万用表电阻档排查短路";
+          var hints = ["按上方引导先用万用表测一下这路电源。"];
+          var suspects = [];
+          if (!resE) {
+            missingRes.push(r.net_name);
+          } else if (resE.ohm < minOhm) {
+            failedRes.push(r.net_name + "（实测 " + resE.ohm.toFixed(1) + " Ω）");
+            status = "confirmed";
+            note = "疑似短路！实测仅 " + resE.ohm.toFixed(1) + " Ω，严禁通电！";
+            hints = [
+              "千万别通电！" + r.net_name + " 和 GND 之间可能连锡短路了。",
+              r.net_name === "USB_5V"
+                ? "优先用放大镜检查 J1 (TYPE-C-16P) 引脚是否连锡，以及 D1 (SS34) 是否焊反。"
+                : "优先检查 U1 (AMS1117-3.3) 引脚是否连锡，以及钽电容 C1 正负极是否焊反。"
+            ];
+            suspects = r.net_name === "USB_5V"
+              ? [{ ref: "J1", value: "TYPE-C-16P", pad_ids: ["demo-pad-j1-1"], x: 110, y: 260 }, { ref: "D1", value: "SS34", pad_ids: ["demo-pad-d1-1"], x: 240, y: 260 }]
+              : [{ ref: "U1", value: "AMS1117-3.3", pad_ids: ["demo-pad-u1-1"], x: 420, y: 260 }, { ref: "C1", value: "10uF 钽电容", pad_ids: ["demo-pad-c1-1"], x: 510, y: 260 }];
+          } else {
+            note = resE.isOl ? "万用表显示 OL / 未短路（已通过断电安全检查）" : ("没短路（实测 " + resE.ohm.toFixed(1) + " Ω，通过断电检查）");
+          }
+          var nom = (r.nominal_voltage_v !== null && r.nominal_voltage_v !== undefined && r.nominal_voltage_v !== "" && Number.isFinite(Number(r.nominal_voltage_v)) && Number(r.nominal_voltage_v) > 0)
+            ? Number(r.nominal_voltage_v) : null;
+          var tol = Number(r.tolerance_pct) || 5;
+          if (status !== "confirmed" && voltE) {
+            if (voltE.v < 0) {
+              status = "suspect";
+              note = "测到负电压（" + voltE.v.toFixed(2) + " V）！大概率是红黑表笔接反了，请交换表笔重测。";
+              hints = [
+                "读到负电压（" + voltE.v.toFixed(2) + " V）大概率是红黑表笔接反了！请把黑表笔按回 " + (r.ground_net || "GND") + "、红表笔戳 " + r.net_name + " 重测一次。",
+                "若交换表笔后仍为负压，立即断电检查供电输入正负极是否接反。"
+              ];
+            } else if (nom && nom > 0) {
+              var low = nom * (1 - tol / 100);
+              var high = nom * (1 + tol / 100);
+              if (voltE.v >= low && voltE.v <= high) {
+                status = "ruled_out";
+                note = "电压正常！实测 " + voltE.v.toFixed(2) + " V（正常范围 " + low.toFixed(2) + "–" + high.toFixed(2) + " V）";
+                hints = ["这路电源完全正常，可以放心继续。"];
+              } else {
+                status = "suspect";
+                note = "电压异常！实测 " + voltE.v.toFixed(2) + " V（正常应为 " + low.toFixed(2) + "–" + high.toFixed(2) + " V）";
+                if (r.role === "output") {
+                  hints = [
+                    (inputOk ? "前面输入 5V 正常，但 " : "") + r.net_name + " 输出异常：重点检查稳压芯片（LDO）U1 (AMS1117-3.3) 有没有焊反、输入/输出脚是否虚焊！",
+                    "核对 C1 (10uF 钽电容) 极性方向是否正确，并检查后级芯片是否发烫。"
+                  ];
+                  suspects = [
+                    { ref: "U1", value: "AMS1117-3.3", pad_ids: ["demo-pad-u1-1"], x: 420, y: 260 },
+                    { ref: "C1", value: "10uF 钽电容", pad_ids: ["demo-pad-c1-1"], x: 510, y: 260 }
+                  ];
+                } else {
+                  hints = [
+                    "输入电源 " + r.net_name + " 电压不正常：检查 USB 线是否插牢、J1 (TYPE-C-16P) 焊接及 D1 (SS34) 方向。"
+                  ];
+                  suspects = [
+                    { ref: "J1", value: "TYPE-C-16P", pad_ids: ["demo-pad-j1-1"], x: 110, y: 260 },
+                    { ref: "D1", value: "SS34", pad_ids: ["demo-pad-d1-1"], x: 240, y: 260 }
+                  ];
+                }
+              }
+            } else {
+              note = "已测电压 " + voltE.v.toFixed(2) + " V（正常电压待确认，请对照原理图在下方填写标称电压后自动判定）";
+              hints = [
+                "已记下实测电压 " + voltE.v.toFixed(2) + " V：请核对开源原理图确认 " + r.net_name + " 的设计电压，在下方参数表填入后即可自动判别是否正常。"
+              ];
+            }
+          }
+          return {
+            domain_id: "rail:" + r.net_name,
+            net_name: r.net_name,
+            role: r.role,
+            ground_net: r.ground_net || "GND",
+            upstream_nets: r.role === "output" ? ["USB_5V"] : [],
+            upstream_status: r.role === "output" ? (inputOk ? "ok" : "unmeasured") : "none",
+            status: status,
+            note: note,
+            fix_hints: hints,
+            suspect_components: suspects,
+            measured_ohm: resE ? resE.ohm : null,
+            measured_is_ol: !!(resE && resE.isOl),
+            measured_v: voltE ? voltE.v : null,
+            nominal_voltage_v: nom,
+            needs_voltage_confirm: nom === null,
+            tolerance_pct: tol,
+            probe_pad_ids: ["demo-tp-" + r.net_name],
+            probe_x: r.net_name === "USB_5V" ? 290 : 560,
+            probe_y: 210,
+            probe_label: state.demoApplied ? "专用圆形测点" : "现有大焊盘",
+            ground_pad_ids: ["demo-tp-gnd"],
+            ground_x: 180,
+            ground_y: 150,
+            ground_label: "GND 专用测点"
+          };
+        });
+        var safe = rails.length > 0 && missingRes.length === 0 && failedRes.length === 0;
+        var gateReason = "太好了！全部电源线都没短路，现在可以安全插电测电压了";
+        if (!rails.length) gateReason = "还没选好要检查的电源线，请在下方添加。";
+        else if (failedRes.length) gateReason = "危险！先别插电！检测到疑似短路：" + failedRes.join("、");
+        else if (missingRes.length) gateReason = "先别插电！请先在断电状态用万用表电阻档排查这几路是否短路 → " + missingRes.join("、");
+
+        var rec = null;
+        if (!safe) {
+          for (var i = 0; i < domains.length; i += 1) {
+            if (domains[i].measured_ohm === null || domains[i].status === "confirmed") {
+              rec = {
+                kind: "resistance", requires_power: false,
+                net_name: domains[i].net_name, ground_net: domains[i].ground_net, unit: "ohm",
+                meter_mode: "断电状态 · 万用表拧到「电阻档 Ω」或「蜂鸣通断档」",
+                label: "测 " + domains[i].net_name + " 和 " + domains[i].ground_net + " 之间有没有短路",
+                reason: "拔掉电源线！红表笔戳 " + domains[i].net_name + "（" + domains[i].probe_label + "），黑表笔戳 " + domains[i].ground_net + "（" + domains[i].ground_label + "）。没响/显示 OL 或大于 50Ω 就安全。",
+                probe_pad_ids: domains[i].probe_pad_ids, probe_x: domains[i].probe_x, probe_y: domains[i].probe_y,
+                ground_pad_ids: domains[i].ground_pad_ids, ground_x: domains[i].ground_x, ground_y: domains[i].ground_y
+              };
+              break;
+            }
+          }
+        } else {
+          for (var j = 0; j < domains.length; j += 1) {
+            if (domains[j].measured_v === null) {
+              var exp = domains[j].nominal_voltage_v ? ("（正常约 " + domains[j].nominal_voltage_v + " V）") : "";
+              rec = {
+                kind: "voltage", requires_power: true,
+                net_name: domains[j].net_name, ground_net: domains[j].ground_net, unit: "V",
+                meter_mode: "插上电 · 万用表拧到「直流电压档 DCV 20V」",
+                label: "测 " + domains[j].net_name + " 的对地电压" + exp,
+                reason: "黑表笔按住 " + domains[j].ground_net + "（" + domains[j].ground_label + "），红表笔轻戳 " + domains[j].net_name + "（" + domains[j].probe_label + "），把屏幕上的电压填进下面。",
+                probe_pad_ids: domains[j].probe_pad_ids, probe_x: domains[j].probe_x, probe_y: domains[j].probe_y,
+                ground_pad_ids: domains[j].ground_pad_ids, ground_x: domains[j].ground_x, ground_y: domains[j].ground_y
+              };
+              break;
+            }
+          }
+        }
+        return {
+          board_name: "ESP32-S3_开源扩展板_演示",
+          power_safe_to_energize: safe,
+          safety_gate_reason: gateReason,
+          completed_stages: completedStages || [],
+          fault_domains: domains,
+          recommended: rec,
+          observation_count: (observations || []).length
+        };
+      }
+
+      function escDemoHtml(s) {
+        return String(s === undefined || s === null ? "" : s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function buildDemoOfflineHtml(spec, bringup) {
+        var bName = (bringup && bringup.board_name) || (spec && spec.board_name) || "演示板卡";
+        var statusZh = { candidate: "待测量", ruled_out: "正常", suspect: "异常需排查", confirmed: "疑似短路(禁通电)" };
+        var rows = (bringup && Array.isArray(bringup.fault_domains) ? bringup.fault_domains : []).map(function (d) {
+          var resTxt = d.measured_is_ol ? "OL (未短路)" : (typeof d.measured_ohm === "number" ? (d.measured_ohm.toFixed(1) + " Ω") : "—");
+          var voltTxt = typeof d.measured_v === "number" ? (d.measured_v.toFixed(2) + " V") : "—";
+          var hints = Array.isArray(d.fix_hints) && d.fix_hints.length ? ("<br><small>" + escDemoHtml(d.fix_hints.join(" ")) + "</small>") : "";
+          return "<tr><td>" + escDemoHtml(d.net_name) + "</td><td>" + escDemoHtml(d.ground_net) +
+            "</td><td>" + escDemoHtml(resTxt) + "</td><td>" + escDemoHtml(voltTxt) +
+            "</td><td><strong>" + escDemoHtml(statusZh[d.status] || d.status) + "</strong></td><td>" +
+            escDemoHtml(d.note) + hints + "</td></tr>";
+        }).join("");
+        var gateBg = (bringup && bringup.power_safe_to_energize) ? "#dcfce7;color:#14532d" : "#fef3c7;color:#78350f";
+        return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
+          "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">" +
+          "<title>BoardBringup 演示离线检查单 · " + escDemoHtml(bName) + "</title>" +
+          "<style>body{font:14px/1.6 system-ui,\"Microsoft YaHei\",sans-serif;margin:24px;background:#f4f7fa;color:#142b3d}" +
+          "h1{margin:0 0 8px}table{border-collapse:collapse;width:100%;background:#fff;margin-top:16px}" +
+          "th,td{border:1px solid #cbd6e2;padding:8px 10px;text-align:left;vertical-align:top}th{background:#e7eff6}" +
+          ".gate{padding:10px 14px;border-radius:8px;margin:12px 0;font-weight:600;background:" + gateBg + "}</style></head><body>" +
+          "<h1>BoardBringup 焊接与首次通电检查单 · " + escDemoHtml(bName) + "</h1>" +
+          "<p>导出自 BoardBringup 演示模式（断网可用，方便带去焊接台边测边勾）。</p>" +
+          "<div class=\"gate\">" + escDemoHtml((bringup && bringup.safety_gate_reason) || "") + "</div>" +
+          "<table><thead><tr><th>电源线</th><th>黑表笔地线</th><th>断电阻值</th><th>通电电压</th><th>状态</th><th>结果与修板建议</th></tr></thead>" +
+          "<tbody>" + rows + "</tbody></table></body></html>";
+      }
+
+      async function callDemoHost(action, data) {
+        if (action === "getContext") {
+          return { ok: true, version: "2.0.0-demo", initialTab: "dft", projectName: "演示工程", activePcb: { uuid: "demo-pcb-001", name: "ESP32-S3_开源扩展板" }, pcbs: [] };
+        }
+        if (action === "scanBoard") {
+          var spec = buildDemoSpec();
+          return {
+            ok: true,
+            boardSummary: {
+              project_name: "演示工程", board_name: "ESP32-S3_开源扩展板", pcb_uuid: "demo-pcb-001",
+              net_count: 14, pad_count: 68, track_count: 92, via_count: 18, pour_count: 2,
+              testpoint_count: state.demoApplied ? 3 : 1, ratline_count: 0, outline_loops: 1, warnings: []
+            },
+            nets: ["GND", "USB_5V", "SYS_3V3", "VCC_1V8", "GPIO_TX", "GPIO_RX", "I2C_SDA", "I2C_SCL"],
+            plan: buildDemoPlan(data && data.planOptions),
+            spec: spec,
+            soldering_watchlist: spec.soldering_watchlist,
+            bringup: evaluateDemoBringup(spec, [], [])
+          };
+        }
+        if (action === "planDft") {
+          return { ok: true, plan: buildDemoPlan(data && data.planOptions) };
+        }
+        if (action === "applyDft") {
+          state.demoApplied = true;
+          return {
+            ok: true, committed: true, rolledBack: false, canUndo: true,
+            gates: [
+              { id: "created_readback", title: "图元回读核验", status: "pass", detail: "已逐项回读确认 2 个专用测点焊盘、1 条短支路、1 处 TP1 编号丝印" },
+              { id: "ratline_zero", title: "目标网络 0 飞线", status: "pass", detail: "受影响 2 个电源网络均为 0 条断开飞线" },
+              { id: "detailed_drc", title: "原生设计规则零新增报错", status: "pass", detail: "板子原生设计规则检查完整通过，0 新增报错" },
+              { id: "testpoint_export", title: "测试点清单核验", status: "pass", detail: "测试点清单已精确唯一匹配全部 2 个新增测点" }
+            ],
+            message: "演示：4 道自动安全检查全部通过！已为 USB_5V 和 SYS_3V3 补好圆测点。"
+          };
+        }
+        if (action === "undoLastApply") {
+          if (!state.demoApplied) return { ok: false, canUndo: false, message: "还没有通过本插件新加过测点，无需撤销。" };
+          state.demoApplied = false;
+          return { ok: true, canUndo: false, message: "演示：已撤销刚才新加的测点，板子恢复原样。" };
+        }
+        if (action === "savePcb") {
+          return { ok: true, saved: true, message: "演示：已模拟保存《ESP32-S3_开源扩展板》（演示模式不会写入磁盘）。" };
+        }
+        if (action === "locate") {
+          var targetLabel = (data && (data.label || data.netName)) || "目标图元";
+          return { ok: true, message: "演示：已在嘉立创 EDA 画布中放大高亮 " + targetLabel + "！" };
+        }
+        if (action === "evaluateBringup") {
+          return { ok: true, bringup: evaluateDemoBringup(data.spec, data.observations || [], data.completedStages || []) };
+        }
+        if (action === "exportOfflineHtml") {
+          var html = buildDemoOfflineHtml(data && data.spec, data && data.bringup);
+          return { ok: true, fallbackDownload: true, filename: "demo_bringup_checklist.html", html: html };
+        }
+        return { ok: false, message: "演示模式不支持该操作" };
+      }
+
+      /* ==================== 宿主通信 ==================== */
+      function initPubSub() {
+        if (state.pubSubReady || typeof eda === "undefined" || !eda.sys_MessageBus) return;
+        state.pubSubReady = true;
+        try {
+          eda.sys_MessageBus.subscribe(RES_TOPIC, function (msg) {
+            if (!msg || !msg.reqId || !state.pendingReq[msg.reqId]) return;
+            var entry = state.pendingReq[msg.reqId];
+            delete state.pendingReq[msg.reqId];
+            clearTimeout(entry.timer);
+            entry.resolve(msg.res);
+          });
+        } catch (_) {}
+        try {
+          eda.sys_MessageBus.subscribe(TAB_TOPIC, function (msg) {
+            if (msg && (msg.tab === "dft" || msg.tab === "bringup")) switchTab(msg.tab);
+          });
+        } catch (_) {}
+      }
+
+      async function callHost(action, data) {
+        if (state.demoMode) return await callDemoHost(action, data);
+        if (typeof eda === "undefined" || !eda.sys_MessageBus) {
+          return { ok: false, noEda: true, message: "当前在普通浏览器中打开，可点击「体验演示板卡」预览全流程，或在嘉立创 EDA 顶部 BoardBringup 菜单中打开。" };
+        }
+        initPubSub();
+        if (typeof eda.sys_MessageBus.rpcCall === "function") {
+          try {
+            var res = await eda.sys_MessageBus.rpcCall(RPC_CHANNEL, { action: action, data: data || {} });
+            if (res && typeof res === "object") return res;
+          } catch (_) {}
+        }
+        return await new Promise(function (resolve) {
+          state.reqSeq += 1;
+          var reqId = "bb-" + Date.now() + "-" + state.reqSeq;
+          var timer = setTimeout(function () {
+            delete state.pendingReq[reqId];
+            resolve({ ok: false, message: "读取超时，请点右上角「重新检查当前板子」重试。" });
+          }, 25000);
+          state.pendingReq[reqId] = { resolve: resolve, timer: timer };
+          try {
+            eda.sys_MessageBus.publish(REQ_TOPIC, { reqId: reqId, action: action, data: data || {} });
+          } catch (err) {
+            clearTimeout(timer);
+            delete state.pendingReq[reqId];
+            resolve({ ok: false, message: "消息发送失败：" + String(err && err.message || err) });
+          }
+        });
+      }
+
+      /* ==================== 4 步进度向导条联动 ==================== */
+      function updateStepper() {
+        var s1 = byId("step-1"), s2 = byId("step-2"), s3 = byId("step-3"), s4 = byId("step-4");
+        [s1, s2, s3, s4].forEach(function (el) {
+          el.classList.remove("is-active", "is-done", "is-alert", "is-locked");
+        });
+
+        // 步骤 1：打板前加测点
+        if (state.plan && state.plan.summary) {
+          var wc = state.plan.summary.write_count || 0;
+          var rc = state.plan.summary.reuse_count || 0;
+          if (wc === 0 && rc > 0) {
+            s1.classList.add("is-done");
+            byId("step-1-desc").textContent = "已就绪（" + rc + " 条线可戳）";
+          } else if (wc > 0) {
+            byId("step-1-desc").textContent = "可一键新加 " + wc + " 个测点";
+          } else {
+            byId("step-1-desc").textContent = "已扫描（按需展开高级选项）";
+          }
+        } else {
+          byId("step-1-desc").textContent = "等待检查电源线";
+        }
+
+        // 步骤 2：焊接防呆清单
+        var wl = state.watchlist || [];
+        var wlChecked = wl.filter(function (w) { return !!state.checkedWatchRefs[w.ref]; }).length;
+        if (!state.summary) {
+          byId("step-2-desc").textContent = "防呆极性检查";
+        } else if (wl.length === 0) {
+          s2.classList.add("is-done");
+          byId("step-2-desc").textContent = "无常见高危极性件";
+        } else if (wlChecked >= wl.length) {
+          s2.classList.add("is-done");
+          byId("step-2-desc").textContent = "全部 " + wl.length + " 个已核对";
+        } else {
+          byId("step-2-desc").textContent = "已核对 " + wlChecked + "/" + wl.length + " 个易焊反件";
+        }
+
+        // 步骤 3 & 4：断电测短路 & 通电查电压
+        var b = state.bringup;
+        var domains = (b && Array.isArray(b.fault_domains)) ? b.fault_domains : [];
+        var totalRails = domains.length;
+        var resDone = domains.filter(function (d) { return d.measured_ohm !== null && d.status !== "confirmed"; }).length;
+        var hasShort = domains.some(function (d) { return d.status === "confirmed"; });
+        var voltDone = domains.filter(function (d) { return d.measured_v !== null; }).length;
+        var hasVoltBad = domains.some(function (d) { return d.status === "suspect"; });
+
+        if (!b || !totalRails) {
+          byId("step-3-desc").textContent = "待添加电源线";
+          byId("step-4-desc").textContent = "通过第 3 步解锁";
+          s4.classList.add("is-locked");
+        } else if (hasShort) {
+          s3.classList.add("is-alert");
+          byId("step-3-desc").textContent = "⚠️ 疑似短路，禁止插电";
+          s4.classList.add("is-locked");
+          byId("step-4-desc").textContent = "需排除短路后解锁";
+        } else if (b.power_safe_to_energize) {
+          s3.classList.add("is-done");
+          byId("step-3-desc").textContent = "全部 " + totalRails + " 路无短路";
+          if (hasVoltBad) {
+            s4.classList.add("is-alert");
+            byId("step-4-desc").textContent = "⚠️ 发现电压异常，看建议";
+          } else if (voltDone >= totalRails) {
+            s4.classList.add("is-done");
+            byId("step-4-desc").textContent = "🎉 " + totalRails + " 路供电全正常";
+          } else {
+            byId("step-4-desc").textContent = "已解锁，已测 " + voltDone + "/" + totalRails;
+          }
+        } else {
+          byId("step-3-desc").textContent = "已测 " + resDone + "/" + totalRails + " 路";
+          s4.classList.add("is-locked");
+          byId("step-4-desc").textContent = "测完电阻自动解锁";
+        }
+
+        // 高亮当前活跃步骤
+        if (state.activeTab === "dft") {
+          s1.classList.add("is-active");
+        } else if (b && b.power_safe_to_energize) {
+          s4.classList.add("is-active");
+        } else if (wl.length > 0 && wlChecked === 0 && resDone === 0 && !hasShort) {
+          s2.classList.add("is-active");
+        } else {
+          s3.classList.add("is-active");
+        }
+      }
+
+      function switchTab(tab) {
+        state.activeTab = tab === "bringup" ? "bringup" : "dft";
+        byId("tab-dft").setAttribute("aria-selected", String(state.activeTab === "dft"));
+        byId("tab-bringup").setAttribute("aria-selected", String(state.activeTab === "bringup"));
+        byId("panel-dft").classList.toggle("hidden", state.activeTab !== "dft");
+        byId("panel-bringup").classList.toggle("hidden", state.activeTab !== "bringup");
+        updateStepper();
+      }
+
+      function getPlanOptions() {
+        var levels = [];
+        document.querySelectorAll(".lvl-chk").forEach(function (c) {
+          if (c.checked) levels.push(c.value);
+        });
+        return {
+          allowLevels: levels.length ? levels : ["L0", "L3", "L4"],
+          preferReuse: byId("chk-prefer-reuse").checked,
+          onlyPowerRails: byId("chk-only-power").checked
+        };
+      }
+
+      function renderNeedPcb(payload) {
+        var card = byId("need-pcb-card");
+        if (!payload || !payload.needOpenPcb) {
+          card.classList.add("hidden");
+          return;
+        }
+        card.classList.remove("hidden");
+        byId("need-pcb-msg").textContent = payload.message || "请先打开一个 PCB 文档。";
+        var box = byId("pcb-list");
+        clearEl(box);
+        (payload.pcbs || []).forEach(function (pcb) {
+          var btn = mk("button", "btn btn-primary", "帮我打开：" + pcb.name);
+          btn.type = "button";
+          btn.addEventListener("click", async function () {
+            setStatus("正在打开 PCB：" + pcb.name + "…");
+            await callHost("openPcbDocument", { uuid: pcb.uuid });
+            await doScan();
+          });
+          box.appendChild(btn);
+        });
+      }
+
+      /* ==================== ① 渲染打板前 DFT 体检 ==================== */
+      function renderDftTable() {
+        var tbody = byId("dft-tbody");
+        clearEl(tbody);
+        var plan = state.plan;
+        var summary = state.summary;
+        if (summary) {
+          byId("board-stats-line").textContent =
+            "板子概览：共 " + summary.net_count + " 条线、" + summary.pad_count + " 个焊盘、" +
+            summary.testpoint_count + " 个已有专用测点、" + summary.pour_count + " 块覆铜、" +
+            summary.ratline_count + " 条未连飞线，" + (summary.outline_loops > 0 ? "板框闭合正常。" : "警告：未检测到闭合板框。");
+        }
+        if (!plan) {
+          byId("dft-hero-summary").textContent = "请先点击右上角「重新检查当前板子」。";
+          byId("dft-stat-strip").classList.add("hidden");
+          byId("dft-next-nudge").classList.add("hidden");
+          byId("btn-apply").disabled = true;
+          updateStepper();
+          return;
+        }
+
+        var writeCount = plan.summary.write_count || 0;
+        var reuseCount = plan.summary.reuse_count || 0;
+        var refusedCount = plan.summary.refused_count || 0;
+
+        byId("dft-stat-strip").classList.remove("hidden");
+        byId("stat-write-num").textContent = String(writeCount);
+        byId("stat-reuse-num").textContent = String(reuseCount);
+        byId("stat-skip-num").textContent = String(refusedCount);
+        byId("dft-next-nudge").classList.toggle("hidden", !(writeCount === 0 && reuseCount > 0));
+
+        if (writeCount > 0) {
+          byId("dft-hero-summary").textContent =
+            "检查完毕：发现 " + writeCount + " 条电源线可以直接新加好戳的万用表圆测点" +
+            (reuseCount ? ("，另外 " + reuseCount + " 条已经有地方戳") : "") +
+            (refusedCount ? ("，" + refusedCount + " 条周围太挤或满铺铜皮已安全跳过") : "") +
+            "。直接点下面蓝色大按钮即可一键加好！";
+        } else if (reuseCount > 0) {
+          byId("dft-hero-summary").textContent =
+            "好消息：这 " + reuseCount + " 条重点线路都已经能直接用万用表戳到" +
+            (refusedCount ? ("（其余 " + refusedCount + " 条周围太挤已安全跳过）") : "") +
+            "，不用改板子，直接切到「② 板子回来了」查看怎么测就行！";
+        } else {
+          byId("dft-hero-summary").textContent =
+            refusedCount > 0
+              ? ("这块板子选中的 " + refusedCount + " 条线周围都铺满铜或太挤了，为避免引发设计报错，插件已全部安全跳过。你可以展开下方「高级选项」勾选“直接戳现有普通大焊盘”来找现有焊盘。")
+              : "没有自动筛选到电源线。你可以在「高级选项」里点“检查整块板子的全部线路”，或切到「② 板子回来了」手动添加电源线。";
+        }
+
+        var levelLabel = {
+          L0: ["已有专用测点", "b-ok"],
+          L1: ["直接戳大焊盘", "b-info"],
+          L3: ["建议新加圆测点", "b-warn"],
+          L4: ["引短线+印编号", "b-warn"]
+        };
+
+        var rows = [];
+        (plan.decisions || []).forEach(function (d) {
+          var cat = (d.action === "add_l3" || d.action === "add_l4") ? "write" : "reuse";
+          var info = levelLabel[d.level] || [d.level, "b-info"];
+          var simpleDesc = d.action === "reuse_l0"
+            ? "板子上本来就有专用测点，不用新增"
+            : (d.action === "reuse_l1"
+              ? "可以直接用万用表戳现有大焊盘，不用改板"
+              : (d.action === "add_l3"
+                ? "在空旷走线上直接加 1 个圆焊盘，方便表笔点测"
+                : "引出一小段短线加圆焊盘，并在旁边印上 TP 编号"));
+          rows.push({
+            net_name: d.net_name,
+            badgeText: info[0],
+            badgeCls: info[1],
+            cat: cat,
+            desc: simpleDesc,
+            ids: d.target_ids || [],
+            x: d.x,
+            y: d.y
+          });
+        });
+        (plan.refusals || []).forEach(function (r) {
+          rows.push({
+            net_name: r.net_name,
+            badgeText: "太挤已跳过",
+            badgeCls: "b-err",
+            cat: "refused",
+            desc: r.zh_reason,
+            ids: [],
+            x: null,
+            y: null
+          });
+        });
+
+        var q = state.search.trim().toLowerCase();
+        var filtered = rows.filter(function (row) {
+          if (state.filter !== "all" && row.cat !== state.filter) return false;
+          if (q && row.net_name.toLowerCase().indexOf(q) < 0) return false;
+          return true;
+        });
+
+        byId("dft-count").textContent = "共 " + filtered.length + " 条线路";
+        var canWrite = !!(plan.write_plan && plan.write_plan.testpoints && plan.write_plan.testpoints.length > 0);
+        byId("btn-apply").disabled = !canWrite;
+        byId("btn-apply").textContent = canWrite
+          ? ("一键给 " + plan.write_plan.testpoints.length + " 条线加测点（自动跑 4 项安全检查）")
+          : "当前无需新加测点";
+
+        byId("btn-undo").disabled = !state.canUndo;
+        byId("btn-undo").title = state.canUndo
+          ? "仅撤销本次通过本插件新加的测点（不会误撤你自己的其他操作）"
+          : "当前没有可安全确认的插件加点记录，如需撤回请在 EDA 中按 Ctrl+Z";
+        byId("undo-scope-note").textContent = state.canUndo
+          ? "提示：可点「撤销本次插件加点」回退刚才新增的测点，或点「保存当前板子」把结果写入磁盘；加点自动通过 4 项安全检查（位置、飞线、设计规则、测试点清单）。"
+          : "说明：加完后会自动执行 4 项安全检查（位置核对、断开飞线、板子设计规则、测试点清单）；若未通过会自动尝试回滚并如实汇报是否清空，有残留或需撤销其他修改请按 Ctrl+Z 核查画布。";
+
+        if (!filtered.length) {
+          var trE = mk("tr");
+          var tdE = mk("td", "note", "当前列表为空。如果开源板电源线名字特殊，可点「高级选项 → 检查整块板子的全部线路」。");
+          tdE.colSpan = 4;
+          trE.appendChild(tdE);
+          tbody.appendChild(trE);
+          updateStepper();
+          return;
+        }
+        filtered.forEach(function (row) {
+          var tr = mk("tr");
+          tr.appendChild(mk("td", "mono", row.net_name));
+          var tdB = mk("td");
+          tdB.appendChild(mk("span", "badge " + row.badgeCls, row.badgeText));
+          tr.appendChild(tdB);
+          tr.appendChild(mk("td", "", row.desc));
+          var tdAct = mk("td");
+          var btnLoc = mk("button", "btn btn-sm", "在板子上亮出来");
+          btnLoc.type = "button";
+          btnLoc.addEventListener("click", async function () {
+            var res = await callHost("locate", { primitiveIds: row.ids, netName: row.net_name, label: row.net_name, x: row.x, y: row.y });
+            setStatus(res.message || ("已在画布中定位 " + row.net_name), "ok");
+          });
+          tdAct.appendChild(btnLoc);
+          tr.appendChild(tdAct);
+          tbody.appendChild(tr);
+        });
+        updateStepper();
+      }
+
+      function renderGates(gates) {
+        state.lastGates = Array.isArray(gates) ? gates : [];
+        var grid = byId("gate-grid");
+        clearEl(grid);
+        if (!state.lastGates.length) {
+          grid.classList.add("hidden");
+          return;
+        }
+        grid.classList.remove("hidden");
+        var friendlyName = {
+          created_readback: "① 新测点位置核对",
+          ratline_zero: "② 没有产生断开飞线",
+          detailed_drc: "③ 设计规则零新增报错",
+          testpoint_export: "④ 测试点清单核验"
+        };
+        state.lastGates.forEach(function (g) {
+          var card = mk("div", "gate-item");
+          var top = mk("div", "gate-head");
+          top.appendChild(mk("strong", "", friendlyName[g.id] || g.title || g.id));
+          top.appendChild(mk("span", "badge " + (g.status === "pass" ? "b-ok" : "b-err"), g.status === "pass" ? "通过" : "未通过"));
+          card.appendChild(top);
+          card.appendChild(mk("p", "note", g.detail || ""));
+          grid.appendChild(card);
+        });
+      }
+
+      function showDftAlert(msg) {
+        var box = byId("dft-action-alert");
+        if (!msg) {
+          box.textContent = "";
+          box.classList.add("hidden");
+          return;
+        }
+        box.textContent = msg;
+        box.classList.remove("hidden");
+      }
+
+      /* ==================== ② 渲染新手焊接防呆清单 ==================== */
+      function watchCategoryInfo(item) {
+        var cat = String((item && item.category) || "").toLowerCase();
+        var ref = String((item && item.ref) || "").toUpperCase();
+        var txt = String(((item && item.value) || "") + " " + ((item && item.footprint) || "") + " " + ((item && item.tip) || "")).toUpperCase();
+        var cls = "b-info";
+        var fallbackLabel = "重点元件";
+        if (cat === "regulator" || /LDO|1117|6211|DCDC|BUCK|BOOST|MP1584|TPS54|SY80/.test(txt)) { cls = "b-err"; fallbackLabel = "稳压芯片"; }
+        else if (cat === "diode_led" || /^D\d+|^LED/.test(ref) || /DIODE|LED|SS34|1N58|TVS|ESD/.test(txt)) { cls = "b-warn"; fallbackLabel = "二极管/LED"; }
+        else if (cat === "capacitor" || /钽|电解|TANT|ELEC|CASE-/.test(txt)) { cls = "b-warn"; fallbackLabel = "极性电容"; }
+        else if (cat === "connector" || /^J\d+|^USB|^CN\d+/.test(ref) || /TYPE-C|USB/.test(txt)) { cls = "b-purple"; fallbackLabel = "密脚接口"; }
+        else if (cat === "ic" || /^U\d+/.test(ref)) { cls = "b-info"; fallbackLabel = "主控芯片"; }
+        return [(item && item.category_label) ? String(item.category_label) : fallbackLabel, cls];
+      }
+
+      function normalizeWatchlist(rawList) {
+        if (!Array.isArray(rawList)) return [];
+        return rawList.filter(Boolean).map(function (w) {
+          return {
+            component_id: w.component_id || null,
+            ref: String(w.ref || w.reference || w.id || "未知元件"),
+            value: String(w.value || ""),
+            footprint: String(w.footprint || ""),
+            category: w.category || "",
+            category_label: w.category_label || "",
+            risk: w.risk || "medium",
+            tip: String(w.tip || "焊接前请核对 1 脚圆点或丝印正负极方向，焊完检查有无连锡。"),
+            pad_ids: Array.isArray(w.pad_ids) ? w.pad_ids : (Array.isArray(w.primitive_ids) ? w.primitive_ids : []),
+            nets: Array.isArray(w.nets) ? w.nets : [],
+            x: typeof w.x === "number" ? w.x : null,
+            y: typeof w.y === "number" ? w.y : null
+          };
+        });
+      }
+
+      function renderWatchlist() {
+        var list = state.watchlist || [];
+        var body = byId("watchlist-body");
+        clearEl(body);
+        var checkedCnt = list.filter(function (w) { return !!state.checkedWatchRefs[w.ref]; }).length;
+        var badge = byId("watchlist-badge");
+        if (!list.length) {
+          badge.className = "badge " + (state.summary ? "b-ok" : "b-info");
+          badge.textContent = state.summary ? "未发现常见高危极性件" : "等待检查板子";
+          byId("watchlist-sub").textContent = state.summary
+            ? "这块板子没有识别到常见极性电容、稳压芯片或密脚 USB 接口（自动识别结果请对照板子丝印复核）；焊接时仍建议复核电源输入口和芯片第 1 脚圆点。"
+            : "打开板子并检查后，这里会列出需要重点核对方向与连锡的元件。";
+          byId("btn-toggle-watchlist").classList.add("hidden");
+          body.classList.add("hidden");
+          updateStepper();
+          return;
+        }
+        byId("btn-toggle-watchlist").classList.remove("hidden");
+        byId("btn-toggle-watchlist").textContent = state.watchlistCollapsed ? "展开清单" : "收起清单";
+        badge.className = "badge " + (checkedCnt >= list.length ? "b-ok" : "b-warn");
+        badge.textContent = "共 " + list.length + " 个易焊反件 · 已核对 " + checkedCnt + "/" + list.length;
+        byId("watchlist-sub").textContent = checkedCnt >= list.length
+          ? "太细心了！所有高危极性/密脚元件都已核对，现在可以放心进入下方「断电防短路」检查。"
+          : "通电前花 15 秒对着画布核对关键元件方向与焊脚（自动识别结果请对照板子丝印复核），焊好一个勾一个：";
+
+        body.classList.toggle("hidden", state.watchlistCollapsed);
+        list.forEach(function (item) {
+          var isDone = !!state.checkedWatchRefs[item.ref];
+          var catInfo = watchCategoryInfo(item);
+          var card = mk("div", "watch-item" + (isDone ? " is-checked" : ""));
+          var top = mk("div", "watch-top");
+          var lbl = mk("label", "watch-ref");
+          var chk = document.createElement("input");
+          chk.type = "checkbox";
+          chk.checked = isDone;
+          chk.addEventListener("change", function () {
+            state.checkedWatchRefs[item.ref] = chk.checked;
+            renderWatchlist();
+          });
+          lbl.appendChild(chk);
+          lbl.appendChild(mk("span", "mono", item.ref));
+          if (item.value) lbl.appendChild(mk("span", "", item.value));
+          top.appendChild(lbl);
+          top.appendChild(mk("span", "badge " + catInfo[1], catInfo[0]));
+          card.appendChild(top);
+
+          card.appendChild(mk("p", "watch-tip", item.tip));
+
+          var foot = mk("div", "watch-foot");
+          var metaParts = [];
+          if (item.footprint) metaParts.push("封装：" + item.footprint);
+          if (item.nets && item.nets.length) metaParts.push("连线：" + item.nets.slice(0, 3).join("/"));
+          foot.appendChild(mk("span", "note", metaParts.length ? metaParts.join(" · ") : "核对丝印方向与连锡"));
+          var btnLoc = mk("button", "btn btn-sm", "在板子上亮出来");
+          btnLoc.type = "button";
+          btnLoc.addEventListener("click", async function () {
+            var lblStr = item.value ? (item.ref + " (" + item.value + ")") : item.ref;
+            var res = await callHost("locate", {
+              primitiveIds: item.pad_ids,
+              netName: item.ref,
+              componentRef: item.ref,
+              componentId: item.component_id,
+              label: lblStr,
+              x: item.x,
+              y: item.y
+            });
+            setStatus("🧲 已亮出易焊反元件：" + (res.message || lblStr), "ok");
+          });
+          foot.appendChild(btnLoc);
+          card.appendChild(foot);
+          body.appendChild(card);
+        });
+        updateStepper();
+      }
+
+      /* ==================== ② 渲染手动添加与电源参数表 ==================== */
+      function renderAddNetSelect() {
+        var sel = byId("add-net-select");
+        clearEl(sel);
+        var existing = Object.create(null);
+        if (state.spec && Array.isArray(state.spec.rails)) {
+          state.spec.rails.forEach(function (r) { existing[r.net_name] = true; });
+        }
+        if (state.spec && Array.isArray(state.spec.grounds)) {
+          state.spec.grounds.forEach(function (g) { existing[g] = true; });
+        }
+        var candidates = (state.allNets || []).filter(function (n) { return !existing[n]; });
+        if (!candidates.length) {
+          sel.appendChild(mk("option", "", "所有线路都已在清单里"));
+          byId("btn-add-rail").disabled = true;
+          return;
+        }
+        byId("btn-add-rail").disabled = false;
+        candidates.forEach(function (n) {
+          var o = mk("option", "", n);
+          o.value = n;
+          sel.appendChild(o);
+        });
+      }
+
+      function renderSpecTable() {
+        var spec = state.spec;
+        var stageBox = byId("stage-list");
+        clearEl(stageBox);
+        var tbody = byId("spec-tbody");
+        clearEl(tbody);
+        var netSel = byId("obs-net");
+        var prevNet = netSel.value;
+        clearEl(netSel);
+        renderAddNetSelect();
+
+        if (!spec) return;
+        (spec.stages || []).forEach(function (st) {
+          var lbl = mk("label", "stage-pill");
+          var chk = document.createElement("input");
+          chk.type = "checkbox";
+          chk.checked = state.completedStages.indexOf(st.stage_id) >= 0;
+          chk.addEventListener("change", function () {
+            if (chk.checked && state.completedStages.indexOf(st.stage_id) < 0) state.completedStages.push(st.stage_id);
+            else if (!chk.checked) state.completedStages = state.completedStages.filter(function (s) { return s !== st.stage_id; });
+            recomputeBringup();
+          });
+          lbl.appendChild(chk);
+          var suffix = st.net_names && st.net_names.length ? ("（" + st.net_names.join("、") + "）") : "";
+          lbl.appendChild(document.createTextNode(st.label + suffix));
+          stageBox.appendChild(lbl);
+        });
+
+        var unresolved = spec.unresolved || [];
+        var hasBlocking = unresolved.some(function (u) { return !!u.blocking; });
+        if (hasBlocking) byId("spec-details").open = true;
+        byId("unresolved-note").textContent = unresolved.length
+          ? ("⚠️ 需要你确认：" + unresolved.map(function (u) { return u.reason; }).join("；"))
+          : "提示：短路红线默认 50Ω，对绝大多数 5V/3.3V 小板都适用，不用特意改。";
+
+        (spec.rails || []).forEach(function (rail) {
+          var opt = mk("option", "", rail.net_name);
+          opt.value = rail.net_name;
+          netSel.appendChild(opt);
+
+          var tr = mk("tr");
+          tr.appendChild(mk("td", "mono", rail.net_name));
+          var tdRole = mk("td");
+          var selRole = document.createElement("select");
+          [["input", "输入电"], ["output", "输出电"]].forEach(function (pair) {
+            var o = mk("option", "", pair[1]);
+            o.value = pair[0];
+            if (rail.role === pair[0]) o.selected = true;
+            selRole.appendChild(o);
+          });
+          selRole.addEventListener("change", function () { rail.role = selRole.value; recomputeBringup(); });
+          tdRole.appendChild(selRole);
+          tr.appendChild(tdRole);
+
+          var tdV = mk("td");
+          var inpV = document.createElement("input");
+          inpV.type = "number"; inpV.step = "any"; inpV.style.width = "74px";
+          inpV.value = rail.nominal_voltage_v !== null && rail.nominal_voltage_v !== undefined ? rail.nominal_voltage_v : "";
+          inpV.addEventListener("change", function () {
+            rail.nominal_voltage_v = inpV.value === "" ? null : Number(inpV.value);
+            recomputeBringup();
+          });
+          tdV.appendChild(inpV);
+          tr.appendChild(tdV);
+
+          var tdTol = mk("td");
+          var inpTol = document.createElement("input");
+          inpTol.type = "number"; inpTol.step = "any"; inpTol.style.width = "56px";
+          inpTol.value = rail.tolerance_pct;
+          inpTol.addEventListener("change", function () { rail.tolerance_pct = Number(inpTol.value) || 5; recomputeBringup(); });
+          tdTol.appendChild(inpTol);
+          tr.appendChild(tdTol);
+
+          var tdRes = mk("td");
+          var inpRes = document.createElement("input");
+          inpRes.type = "number"; inpRes.step = "any"; inpRes.style.width = "68px";
+          inpRes.value = rail.min_gnd_resistance_ohm;
+          inpRes.addEventListener("change", function () { rail.min_gnd_resistance_ohm = Number(inpRes.value) || 50; recomputeBringup(); });
+          tdRes.appendChild(inpRes);
+          tr.appendChild(tdRes);
+
+          var tdGnd = mk("td");
+          var selGnd = document.createElement("select");
+          var gList = spec.grounds && spec.grounds.length ? spec.grounds : ["GND"];
+          if (gList.length > 1) {
+            var emptyOpt = mk("option", "", "请选地线");
+            emptyOpt.value = "";
+            if (!rail.ground_net) emptyOpt.selected = true;
+            selGnd.appendChild(emptyOpt);
+          }
+          gList.forEach(function (g) {
+            var og = mk("option", "", g);
+            og.value = g;
+            if (rail.ground_net === g) og.selected = true;
+            selGnd.appendChild(og);
+          });
+          selGnd.addEventListener("change", function () { rail.ground_net = selGnd.value || null; recomputeBringup(); });
+          tdGnd.appendChild(selGnd);
+          tr.appendChild(tdGnd);
+
+          var tdInc = mk("td");
+          var chkInc = document.createElement("input");
+          chkInc.type = "checkbox";
+          chkInc.checked = rail.included !== false;
+          chkInc.addEventListener("change", function () { rail.included = chkInc.checked; recomputeBringup(); });
+          tdInc.appendChild(chkInc);
+          tr.appendChild(tdInc);
+
+          tbody.appendChild(tr);
+        });
+
+        if (prevNet) netSel.value = prevNet;
+      }
+
+      /* ==================== ② 渲染防短路/通电核心引导与结果表 ==================== */
+      function setMeterVisual(mode, hasBad) {
+        var svgOhm = byId("svg-meter-ohm");
+        var svgVolt = byId("svg-meter-volt");
+        var svgDone = byId("svg-meter-done");
+        var cap = byId("meter-caption");
+        svgOhm.classList.toggle("hidden", mode !== "ohm");
+        svgVolt.classList.toggle("hidden", mode !== "volt");
+        svgDone.classList.toggle("hidden", mode !== "done");
+        if (mode === "ohm") {
+          cap.textContent = "❌ 严禁插 USB 或电池";
+          cap.className = "meter-caption cap-stop";
+        } else if (mode === "volt") {
+          cap.textContent = "⚡ 可插电 · 建议限流 0.2~0.5A";
+          cap.className = "meter-caption cap-go";
+        } else {
+          byId("svg-done-circle").setAttribute("fill", hasBad ? "#fee2e2" : "#dcfce7");
+          byId("svg-done-circle").setAttribute("stroke", hasBad ? "#ef4444" : "#22c55e");
+          byId("svg-done-check").setAttribute("d", hasBad ? "M90 50 L90 80 M90 94 L90 98" : "M68 75 L84 91 L115 58");
+          byId("svg-done-check").setAttribute("stroke", hasBad ? "#dc2626" : "#15803d");
+          byId("svg-done-text").setAttribute("fill", hasBad ? "#991b1b" : "#14532d");
+          byId("svg-done-text").textContent = hasBad ? "已定位到异常电源" : "供电全部体检通过";
+          cap.textContent = hasBad ? "请先断电按下方建议修板" : "可以放心烧录或接外设";
+          cap.className = "meter-caption " + (hasBad ? "cap-stop" : "cap-go");
+        }
+      }
+
+      function syncPowerOffConfirmUI() {
+        var row = byId("power-off-confirm-row");
+        byId("chk-power-off").checked = state.powerOffConfirmed;
+        row.classList.toggle("is-confirmed", state.powerOffConfirmed);
+        if (state.powerOffConfirmed) row.classList.remove("needs-attention");
+        byId("power-off-label").textContent = state.powerOffConfirmed
+          ? "✅ 已确认拔掉 USB / 电池（板子处于安全断电状态，可以放心测电阻）"
+          : "🔌 我已拔掉 USB / 电池，确认板子完全断电（带电测电阻会烧万用表保险丝）";
+      }
+
+      function ensurePowerOffConfirmed() {
+        if (state.powerOffConfirmed) return true;
+        var row = byId("power-off-confirm-row");
+        row.classList.add("needs-attention");
+        setStatus("⚠️ 安全提醒：测电阻前请先拔掉 USB / 电池，并勾选上方黄色「确认板子完全断电」后再记录！", "warn");
+        return false;
+      }
+
+      function renderMultiGroundCard() {
+        var card = byId("multi-gnd-card");
+        var spec = state.spec;
+        var gList = (spec && Array.isArray(spec.grounds)) ? spec.grounds : [];
+        var missingRails = (spec && Array.isArray(spec.rails) ? spec.rails : []).filter(function (r) {
+          return r.included !== false && !r.ground_net;
+        });
+        if (gList.length <= 1 || !missingRails.length) {
+          card.classList.add("hidden");
+          return;
+        }
+        card.classList.remove("hidden");
+        var quickBox = byId("multi-gnd-quick");
+        clearEl(quickBox);
+        gList.slice(0, 4).forEach(function (gName) {
+          var bAll = mk("button", "btn btn-primary btn-sm", "全部设为 " + gName);
+          bAll.type = "button";
+          bAll.addEventListener("click", function () {
+            (spec.rails || []).forEach(function (r) { if (r.included !== false && !r.ground_net) r.ground_net = gName; });
+            renderSpecTable();
+            recomputeBringup();
+            setStatus("已为所有电源线统一设置黑表笔参考地：" + gName, "ok");
+          });
+          quickBox.appendChild(bAll);
+        });
+
+        var grid = byId("multi-gnd-grid");
+        clearEl(grid);
+        missingRails.forEach(function (rail) {
+          var row = mk("div", "multi-gnd-row");
+          row.appendChild(mk("span", "mono", rail.net_name));
+          var sel = document.createElement("select");
+          var empty = mk("option", "", "请选参考地…");
+          empty.value = "";
+          empty.selected = true;
+          sel.appendChild(empty);
+          gList.forEach(function (g) {
+            var o = mk("option", "", g);
+            o.value = g;
+            sel.appendChild(o);
+          });
+          sel.addEventListener("change", function () {
+            rail.ground_net = sel.value || null;
+            renderSpecTable();
+            recomputeBringup();
+          });
+          row.appendChild(sel);
+          grid.appendChild(row);
+        });
+      }
+
+      function syncUnitOptionsForKind(kind) {
+        var sel = byId("obs-unit");
+        var firstAllowed = null;
+        var currentAllowed = false;
+        Array.prototype.forEach.call(sel.options, function (opt) {
+          var ok = opt.getAttribute("data-kind") === kind;
+          opt.disabled = !ok;
+          opt.hidden = !ok;
+          if (ok && firstAllowed === null) firstAllowed = opt.value;
+          if (ok && sel.value === opt.value) currentAllowed = true;
+        });
+        if (!currentAllowed && firstAllowed !== null) sel.value = firstAllowed;
+        var inp = byId("obs-val");
+        if (kind === "resistance") {
+          inp.setAttribute("min", "0");
+          inp.placeholder = "如 1200";
+        } else {
+          inp.removeAttribute("min");
+          inp.placeholder = "如 3.30";
+        }
+      }
+
+      function updateObsGuard() {
+        var kind = byId("obs-kind").value;
+        syncUnitOptionsForKind(kind);
+        var safe = !state.bringupLoading && !!(state.bringup && state.bringup.power_safe_to_energize);
+        var blocked = kind === "voltage" && !safe;
+        var noRails = !(state.spec && state.spec.rails && state.spec.rails.length);
+        byId("btn-add-obs").disabled = state.bringupLoading || blocked || noRails;
+        byId("btn-quick-ol").disabled = state.bringupLoading || noRails;
+        byId("btn-quick-short").disabled = state.bringupLoading || noRails;
+        byId("obs-guard-msg").textContent = state.bringupLoading
+          ? "正在帮你算结果，请稍等…"
+          : (blocked
+            ? "先别插电！防短路安全门还没解锁，请先把上面每路电源的断电电阻测完，确定不短路再插电测电压。"
+            : (kind === "resistance"
+              ? "记住：测电阻时板子绝对不能插 USB / 电源线！（阻值不能为负数，读数不确定请勿插电；填完可按回车提交）"
+              : "防短路初筛已通过，现在可以插电测直流电压了（填完数字可直接按回车提交）。"));
+      }
+
+      function matchSuspectsForDomain(d) {
+        var merged = [];
+        var seen = Object.create(null);
+        function addList(arr) {
+          if (!Array.isArray(arr)) return;
+          arr.forEach(function (sc) {
+            if (!sc || !sc.ref || seen[sc.ref]) return;
+            seen[sc.ref] = true;
+            merged.push(sc);
+          });
+        }
+        addList(d.suspect_components);
+        addList(d.linked_regulators);
+        addList(d.related_components);
+        if (merged.length) return merged;
+        // 兼容兜底：如果后端只在 fix_hints 文本中提到了位号（如 U1），从 watchlist 自动匹配出可点击按钮
+        var hintsText = Array.isArray(d.fix_hints) ? d.fix_hints.join(" ") : "";
+        if (!hintsText || !state.watchlist.length) return [];
+        state.watchlist.forEach(function (w) {
+          if (!w.ref || seen[w.ref]) return;
+          var re = new RegExp("(^|[^A-Za-z0-9_])" + w.ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^A-Za-z0-9_]|$)");
+          if (re.test(hintsText)) {
+            seen[w.ref] = true;
+            merged.push({ ref: w.ref, value: w.value, pad_ids: w.pad_ids, x: w.x, y: w.y });
+          }
+        });
+        return merged;
+      }
+
+      function renderBringup(b) {
+        state.bringup = b;
+        var banner = byId("power-gate-banner");
+        var progRow = byId("bringup-progress-row");
+        var recBox = byId("rec-box");
+        var tbody = byId("domain-tbody");
+        if (!b) {
+          banner.textContent = "请先连接嘉立创 EDA 打开一块 PCB，或点击上方「体验演示板卡」预览完整流程。";
+          banner.className = "banner banner-lock";
+          progRow.classList.add("hidden");
+          recBox.classList.add("hidden");
+          renderMultiGroundCard();
+          clearEl(tbody);
+          var trEmpty = mk("tr");
+          var tdEmpty = mk("td", "note", "尚未读取板卡电源线。");
+          tdEmpty.colSpan = 6;
+          trEmpty.appendChild(tdEmpty);
+          tbody.appendChild(trEmpty);
+          updateObsGuard();
+          updateStepper();
+          return;
+        }
+
+        banner.textContent = String(b.safety_gate_reason || "").replace(/^POWER CHECKS PASS\s*·\s*/i, "");
+        var hasShort = (b.safety_gate_reason || "").indexOf("短路") >= 0;
+        banner.className = "banner " + (b.power_safe_to_energize ? "banner-pass" : (hasShort ? "banner-danger" : "banner-lock"));
+        renderMultiGroundCard();
+
+        var domains = b.fault_domains || [];
+        if (domains.length > 0) {
+          progRow.classList.remove("hidden");
+          var resDone = domains.filter(function (d) { return d.measured_ohm !== null && d.status !== "confirmed"; }).length;
+          var voltDone = domains.filter(function (d) { return d.measured_v !== null; }).length;
+          var anyShort = domains.some(function (d) { return d.status === "confirmed"; });
+          var anyBadV = domains.some(function (d) { return d.status === "suspect"; });
+          byId("prog-res-text").textContent = anyShort ? ("⚠️ 发现短路 (" + resDone + "/" + domains.length + ")") : (resDone + " / " + domains.length + " 路安全");
+          var resFill = byId("prog-res-fill");
+          resFill.style.width = Math.round((resDone / domains.length) * 100) + "%";
+          resFill.className = "prog-fill" + (anyShort ? " is-err" : (resDone >= domains.length ? " is-ok" : ""));
+
+          byId("prog-volt-text").textContent = !b.power_safe_to_energize ? "🔒 待断电检查通过" : (voltDone + " / " + domains.length + " 路已测");
+          var vFill = byId("prog-volt-fill");
+          vFill.style.width = Math.round((voltDone / domains.length) * 100) + "%";
+          vFill.className = "prog-fill" + (anyBadV ? " is-err" : (voltDone >= domains.length ? " is-ok" : ""));
+        } else {
+          progRow.classList.add("hidden");
+        }
+
+        var recBox = byId("rec-box");
+        recBox.classList.remove("mode-voltage", "mode-danger");
+        var rec = b.recommended;
+        if (rec) {
+          recBox.classList.remove("hidden");
+          byId("rec-locate-row").classList.remove("hidden");
+          if (rec.requires_power) {
+            recBox.classList.add("mode-voltage");
+            setMeterVisual("volt", false);
+            byId("power-off-confirm-row").classList.add("hidden");
+            byId("power-on-tips-row").classList.remove("hidden");
+          } else {
+            if (hasShort) recBox.classList.add("mode-danger");
+            setMeterVisual("ohm", false);
+            byId("power-off-confirm-row").classList.remove("hidden");
+            byId("power-on-tips-row").classList.add("hidden");
+            syncPowerOffConfirmUI();
+          }
+          byId("rec-step-tag").textContent = rec.requires_power ? "第 4 步 · 插电测电压" : "第 3 步 · 断电防短路";
+          byId("rec-title").textContent = rec.label;
+          byId("rec-meter-tip").textContent = "万用表档位：" + (rec.meter_mode || (rec.requires_power ? "直流电压档 DCV 20V" : "断电电阻档 Ω / 蜂鸣档"));
+          byId("rec-reason").textContent = rec.reason || "";
+          byId("quick-res-row").classList.toggle("hidden", rec.kind !== "resistance");
+          byId("obs-net").value = rec.net_name;
+          byId("obs-kind").value = rec.kind;
+          byId("obs-unit").value = rec.unit || (rec.kind === "resistance" ? "ohm" : "V");
+        } else if (domains.length > 0 && b.power_safe_to_energize) {
+          recBox.classList.remove("hidden");
+          byId("rec-locate-row").classList.add("hidden");
+          byId("power-off-confirm-row").classList.add("hidden");
+          byId("power-on-tips-row").classList.add("hidden");
+          var hasBad = domains.some(function (d) { return d.status === "suspect" || d.status === "confirmed"; });
+          if (hasBad) recBox.classList.add("mode-danger");
+          else recBox.classList.add("mode-voltage");
+          setMeterVisual("done", hasBad);
+          byId("rec-step-tag").textContent = hasBad ? "已定位到问题电源" : "全部检查完成";
+          byId("rec-title").textContent = hasBad
+            ? "发现异常电源！请先断电，看下方「大白话修板建议」逐项排查"
+            : "恭喜！所有电源线阻值和电压全部正常，可以放心烧录程序或接外设了！";
+          byId("rec-meter-tip").textContent = hasBad
+            ? "修完焊点后，点下面「全部重测」再测一遍确认即可。"
+            : "建议点下方「导出离线检查单」留个记录，方便以后复盘。";
+          byId("rec-reason").textContent = "";
+          byId("quick-res-row").classList.add("hidden");
+        } else {
+          recBox.classList.add("hidden");
+        }
+
+        clearEl(tbody);
+        if (!domains.length) {
+          var tr0 = mk("tr");
+          var td0 = mk("td", "note", "没自动认出这块板子的电源线名字——别急，就在下面「从板子线路里挑一条」选出来加进去即可！");
+          td0.colSpan = 6;
+          tr0.appendChild(td0);
+          tbody.appendChild(tr0);
+        } else {
+          var statusText = { candidate: "待测", ruled_out: "正常", suspect: "异常", confirmed: "疑似短路" };
+          var statusCls = { candidate: "b-info", ruled_out: "b-ok", suspect: "b-warn", confirmed: "b-err" };
+          domains.forEach(function (d) {
+            var isNegV = typeof d.measured_v === "number" && Number.isFinite(d.measured_v) && d.measured_v < 0;
+            var needsVConfirm = d.needs_voltage_confirm === true || d.nominal_voltage_v === null || d.nominal_voltage_v === undefined;
+            var isBadRow = d.status === "confirmed" || d.status === "suspect" || isNegV;
+            var tr = mk("tr", isBadRow ? "row-bad" : (d.status === "ruled_out" ? "row-ok" : ""));
+            var tdNet = mk("td");
+            tdNet.appendChild(mk("div", "mono", d.net_name + " (对 " + d.ground_net + ")"));
+            if (needsVConfirm) {
+              var bConf = mk("span", "badge b-warn", "正常电压待确认");
+              bConf.style.marginTop = "3px";
+              tdNet.appendChild(bConf);
+            }
+            if (Array.isArray(d.upstream_nets) && d.upstream_nets.length) {
+              var upTxt = d.upstream_status === "ok" ? "上游正常" : (d.upstream_status === "fault" ? "上游异常" : "待测");
+              tdNet.appendChild(mk("div", "note", "上游：" + d.upstream_nets.join("/") + "（" + upTxt + "）"));
+            }
+            tr.appendChild(tdNet);
+            var resStr = d.measured_is_ol ? "OL (未短路)" : (d.measured_ohm !== null ? (d.measured_ohm.toFixed(1) + " Ω") : "—");
+            tr.appendChild(mk("td", "nowrap", resStr));
+            tr.appendChild(mk("td", "nowrap", d.measured_v !== null ? (d.measured_v.toFixed(2) + " V") : "—"));
+            var tdS = mk("td", "nowrap");
+            tdS.appendChild(mk("span", "badge " + (isNegV ? "b-warn" : (statusCls[d.status] || "b-info")), isNegV ? "表笔疑反" : (statusText[d.status] || d.status)));
+            tr.appendChild(tdS);
+
+            var tdHint = mk("td");
+            tdHint.appendChild(mk("div", "", d.note));
+            var hasHints = Array.isArray(d.fix_hints) && d.fix_hints.length > 0;
+            if (hasHints) {
+              var ul = mk("ul", isBadRow ? "hint-list" : "hint-list-muted");
+              d.fix_hints.forEach(function (h) { ul.appendChild(mk("li", "", h)); });
+              tdHint.appendChild(ul);
+            }
+            if (isBadRow) {
+              var suspects = matchSuspectsForDomain(d);
+              if (suspects.length) {
+                var chipRow = mk("div", "suspect-chips");
+                suspects.forEach(function (sc) {
+                  var label = sc.value ? (sc.ref + " (" + sc.value + ")") : sc.ref;
+                  var bSc = mk("button", "btn btn-warn btn-sm", "🔍 亮出可疑元件 " + label);
+                  bSc.type = "button";
+                  bSc.addEventListener("click", async function () {
+                    var rLoc = await callHost("locate", {
+                      primitiveIds: sc.pad_ids || [],
+                      netName: sc.ref,
+                      componentRef: sc.ref,
+                      label: label,
+                      x: sc.x,
+                      y: sc.y
+                    });
+                    setStatus("🔍 可疑元件定位：" + (rLoc.message || label), "warn");
+                  });
+                  chipRow.appendChild(bSc);
+                });
+                tdHint.appendChild(chipRow);
+              }
+            }
+            tr.appendChild(tdHint);
+
+            var tdL = mk("td");
+            var btn = mk("button", "btn btn-sm", "红表笔位置");
+            btn.type = "button";
+            btn.addEventListener("click", async function () {
+              var r = await callHost("locate", { primitiveIds: d.probe_pad_ids, netName: d.net_name, label: d.net_name, x: d.probe_x, y: d.probe_y });
+              setStatus(r.message || ("已亮出 " + d.net_name), "ok");
+            });
+            tdL.appendChild(btn);
+            tr.appendChild(tdL);
+            tbody.appendChild(tr);
+          });
+        }
+        updateObsGuard();
+        updateStepper();
+      }
+
+      async function recomputeBringup() {
+        if (!state.spec) return;
+        state.bringupSeq += 1;
+        var mySeq = state.bringupSeq;
+        state.bringupLoading = true;
+        updateObsGuard();
+        var res = await callHost("evaluateBringup", {
+          spec: state.spec,
+          observations: state.observations,
+          completedStages: state.completedStages
+        });
+        if (mySeq !== state.bringupSeq) return;
+        state.bringupLoading = false;
+        if (res && res.ok) renderBringup(res.bringup);
+        else updateObsGuard();
+      }
+
+      function resetSessionState(opts) {
+        var o = opts || {};
+        state.bringupSeq += 1;
+        state.bringupLoading = false;
+        state.allNets = [];
+        state.summary = null;
+        state.plan = null;
+        state.spec = null;
+        state.bringup = null;
+        state.watchlist = [];
+        state.checkedWatchRefs = Object.create(null);
+        state.observations = [];
+        state.completedStages = [];
+        state.powerOffConfirmed = false;
+        state.filter = "all";
+        state.search = "";
+        if (!o.keepCanUndo) state.canUndo = false;
+        byId("chk-power-off").checked = false;
+        syncPowerOffConfirmUI();
+        byId("obs-val").value = "";
+        byId("add-net-volt").value = "";
+        byId("dft-search").value = "";
+        byId("spec-details").open = false;
+        document.querySelectorAll(".chip").forEach(function (c) {
+          c.setAttribute("aria-pressed", String(c.getAttribute("data-filter") === "all"));
+        });
+        if (!o.keepGates) {
+          renderGates([]);
+          showDftAlert("");
+        }
+        if (o.renderEmpty) {
+          renderDftTable();
+          renderWatchlist();
+          renderSpecTable();
+          renderBringup(null);
+        }
+      }
+
+      async function doScan(opts) {
+        var keepGates = !!(opts && opts.keepGates);
+        resetSessionState({ keepGates: keepGates, keepCanUndo: keepGates, renderEmpty: false });
+        setStatus("正在读取当前板子，帮你找电源线、易焊反元件和好戳的测点…");
+        byId("btn-scan").disabled = true;
+        try {
+          var res = await callHost("scanBoard", { planOptions: getPlanOptions() });
+          if (!res || !res.ok) {
+            resetSessionState({ keepGates: false, renderEmpty: true });
+            if (res && res.noEda) {
+              byId("no-eda-card").classList.remove("hidden");
+              renderNeedPcb(null);
+            } else {
+              byId("no-eda-card").classList.add("hidden");
+              renderNeedPcb(res);
+            }
+            setStatus((res && res.message) || "请先在嘉立创 EDA 打开一块 PCB 板子。", "warn");
+            return;
+          }
+          byId("no-eda-card").classList.add("hidden");
+          renderNeedPcb(null);
+          state.allNets = res.nets || [];
+          state.summary = res.boardSummary;
+          state.plan = res.plan;
+          state.spec = res.spec;
+          if (typeof res.canUndo === "boolean") state.canUndo = res.canUndo;
+          state.watchlist = normalizeWatchlist(res.soldering_watchlist || (res.spec && res.spec.soldering_watchlist) || []);
+          byId("ctx-badge").textContent = res.boardSummary.project_name + " / " + res.boardSummary.board_name;
+          renderDftTable();
+          renderWatchlist();
+          renderSpecTable();
+          renderBringup(res.bringup);
+          setStatus(
+            "检查完成！共识别到 " + (res.spec.rails ? res.spec.rails.length : 0) + " 路电源线" +
+            (state.watchlist.length ? ("、" + state.watchlist.length + " 个易焊反防呆元件") : "") + "。",
+            "ok"
+          );
+        } finally {
+          byId("btn-scan").disabled = false;
+        }
+      }
+
+      async function doReplan() {
+        setStatus("正在按你选的高级选项重新检查…");
+        var res = await callHost("planDft", { planOptions: getPlanOptions() });
+        if (!res || !res.ok) {
+          setStatus((res && res.message) || "检查失败。", "err");
+          return;
+        }
+        state.plan = res.plan;
+        renderDftTable();
+        setStatus("检查已更新。", "ok");
+      }
+
+      async function submitManualObs() {
+        if (state.bringupLoading) return;
+        var netName = byId("obs-net").value;
+        var kind = byId("obs-kind").value;
+        var rawVal = byId("obs-val").value;
+        var unit = byId("obs-unit").value;
+        if (kind === "resistance" && !ensurePowerOffConfirmed()) return;
+        if (!netName || rawVal === "" || !Number.isFinite(Number(rawVal))) {
+          setStatus("请先输入万用表屏幕上的数字，或直接点上面的「显示 OL（无穷大）/ 没响」快捷按钮。", "warn");
+          return;
+        }
+        var numVal = Number(rawVal);
+        var validUnits = kind === "resistance" ? ["ohm", "kohm"] : ["V", "mV"];
+        if (validUnits.indexOf(unit) < 0) {
+          syncUnitOptionsForKind(kind);
+          setStatus("⚠️ 单位与测量类型不匹配，已自动切换为正确单位，请重新确认后提交。", "warn");
+          return;
+        }
+        if (kind === "resistance" && numVal < 0) {
+          setStatus("⚠️ 断电电阻不可能为负数！请检查万用表是否拧在电阻档 (Ω) 且板子已完全拔电。", "err");
+          return;
+        }
+        state.observations.push({ id: "obs-" + Date.now(), kind: kind, net_name: netName, value: numVal, unit: unit });
+        byId("obs-val").value = "";
+        await recomputeBringup();
+        setStatus("已记下 " + netName + " = " + rawVal + " " + unit + "，下面结果和建议已刷新。", "ok");
+      }
+
+      /* ==================== 事件绑定 ==================== */
+      byId("btn-cheat").addEventListener("click", function () {
+        var box = byId("quick-cheat");
+        var open = box.classList.toggle("hidden");
+        byId("btn-cheat").setAttribute("aria-expanded", String(!open));
+      });
+
+      byId("btn-start-demo").addEventListener("click", async function () {
+        state.demoMode = true;
+        state.demoApplied = false;
+        state.canUndo = false;
+        byId("demo-badge").classList.remove("hidden");
+        byId("btn-exit-demo").classList.remove("hidden");
+        byId("no-eda-card").classList.add("hidden");
+        await doScan();
+      });
+
+      byId("btn-exit-demo").addEventListener("click", function () {
+        state.demoMode = false;
+        state.demoApplied = false;
+        byId("demo-badge").classList.add("hidden");
+        byId("btn-exit-demo").classList.add("hidden");
+        byId("ctx-badge").textContent = "未连接 EDA";
+        byId("no-eda-card").classList.remove("hidden");
+        resetSessionState({ keepGates: false, renderEmpty: true });
+        setStatus("已退出演示模式并清空演示数据。在嘉立创 EDA 内打开即可操作真实板子。");
+      });
+
+      byId("step-1").addEventListener("click", function () { switchTab("dft"); });
+      byId("step-2").addEventListener("click", function () {
+        switchTab("bringup");
+        state.watchlistCollapsed = false;
+        renderWatchlist();
+        byId("watchlist-card").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      byId("step-3").addEventListener("click", function () {
+        switchTab("bringup");
+        byId("rec-box").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      byId("step-4").addEventListener("click", function () {
+        switchTab("bringup");
+        byId("rec-box").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+
+      byId("tab-dft").addEventListener("click", function () { switchTab("dft"); });
+      byId("tab-bringup").addEventListener("click", function () { switchTab("bringup"); });
+      byId("btn-go-bringup").addEventListener("click", function () { switchTab("bringup"); });
+      byId("btn-scan").addEventListener("click", doScan);
+      byId("btn-replan").addEventListener("click", doReplan);
+
+      byId("btn-toggle-watchlist").addEventListener("click", function () {
+        state.watchlistCollapsed = !state.watchlistCollapsed;
+        renderWatchlist();
+      });
+
+      byId("chk-power-off").addEventListener("change", function (e) {
+        state.powerOffConfirmed = !!e.target.checked;
+        syncPowerOffConfirmUI();
+        if (state.powerOffConfirmed) setStatus("已确认板子断电，请用红黑表笔轻戳焊盘测阻值。", "ok");
+      });
+
+      byId("preset-power").addEventListener("click", function () {
+        document.querySelectorAll(".lvl-chk").forEach(function (c) { c.checked = (c.value !== "L1"); });
+        byId("chk-prefer-reuse").checked = true;
+        byId("chk-only-power").checked = true;
+        doReplan();
+      });
+      byId("preset-all").addEventListener("click", function () {
+        document.querySelectorAll(".lvl-chk").forEach(function (c) { c.checked = true; });
+        byId("chk-prefer-reuse").checked = true;
+        byId("chk-only-power").checked = false;
+        doReplan();
+      });
+
+      document.querySelectorAll(".chip").forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          state.filter = chip.getAttribute("data-filter") || "all";
+          document.querySelectorAll(".chip").forEach(function (c) { c.setAttribute("aria-pressed", String(c === chip)); });
+          renderDftTable();
+        });
+      });
+      byId("dft-search").addEventListener("input", function (e) { state.search = e.target.value || ""; renderDftTable(); });
+
+      byId("btn-apply").addEventListener("click", async function () {
+        if (!state.plan || !state.plan.write_plan) return;
+        byId("btn-apply").disabled = true;
+        showDftAlert("");
+        setStatus("正在加测点并执行 4 项安全检查（未通过将自动尝试回滚并汇报结果）…");
+        try {
+          var res = await callHost("applyDft", {
+            writePlan: state.plan.write_plan,
+            pcbUuid: state.plan.pcb_uuid || (state.summary && state.summary.pcb_uuid) || "",
+            snapshotFingerprint: state.plan.snapshot_fingerprint || ""
+          });
+          renderGates(res.gates || []);
+          if (res && typeof res.canUndo === "boolean") state.canUndo = res.canUndo;
+          else if (res && res.ok) state.canUndo = true;
+          if (res && res.ok) {
+            setStatus(res.message || "4 项安全检查全部通过！已为当前板子补好测点（记得点「保存当前板子」落盘）。", "ok");
+            await doScan({ keepGates: true });
+          } else {
+            var boardLabel = (state.summary && state.summary.board_name) ? ("《" + state.summary.board_name + "》") : "当前板子";
+            var rollbackBroken = res && (res.rolledBack === false || (Array.isArray(res.rollbackFailures) && res.rollbackFailures.length > 0));
+            var alertMsg = rollbackBroken
+              ? ("⚠️ " + boardLabel + " 未通过安全检查，且自动回滚可能存在残留：" + (res.message || "") + " —— 下一步：请立即在嘉立创 EDA 中按 Ctrl+Z 并人工核查画布！")
+              : ("ℹ️ " + boardLabel + " 未执行或未通过安全检查：" + ((res && res.message) || "已尝试回滚本次写入。") + " —— 下一步：若画布刚有改动，请点右上角「重新检查当前板子」后再试。");
+            showDftAlert(alertMsg);
+            setStatus(alertMsg, "err");
+          }
+        } finally {
+          renderDftTable();
+        }
+      });
+
+      byId("btn-undo").addEventListener("click", async function () {
+        if (!state.canUndo) return;
+        byId("btn-undo").disabled = true;
+        showDftAlert("");
+        var res = await callHost("undoLastApply", {});
+        renderGates([]);
+        if (res && typeof res.canUndo === "boolean") state.canUndo = res.canUndo;
+        else if (res && res.ok) state.canUndo = false;
+        var bName = (state.summary && state.summary.board_name) ? ("《" + state.summary.board_name + "》") : "当前板子";
+        if (res && res.ok) {
+          setStatus(res.message || ("已撤销 " + bName + " 本次插件新加的测点。"), "ok");
+          await doScan();
+        } else {
+          var failMsg = ((res && res.message) || "无法自动确认安全撤销范围。") + " —— 下一步：请在嘉立创 EDA 画布中直接按 Ctrl+Z 核查撤销。";
+          showDftAlert("⚠️ " + failMsg);
+          setStatus(failMsg, "warn");
+          renderDftTable();
+        }
+      });
+
+      byId("btn-save").addEventListener("click", async function () {
+        var res = await callHost("savePcb", {});
+        var bName = (state.summary && state.summary.board_name) ? ("《" + state.summary.board_name + "》") : "当前 PCB";
+        if (res && res.ok) {
+          setStatus(res.message || ("已保存 " + bName + "。下一步：可以导出打板文件，或切到 ② 准备回板通电检查。"), "ok");
+        } else {
+          setStatus(((res && res.message) || ("未能确认 " + bName + " 已保存。")) + " 下一步：请在嘉立创 EDA 画布按 Ctrl+S 手动保存。", "warn");
+        }
+      });
+
+      byId("btn-rec-locate").addEventListener("click", async function () {
+        var rec = state.bringup && state.bringup.recommended;
+        if (!rec) return;
+        var res = await callHost("locate", { primitiveIds: rec.probe_pad_ids, netName: rec.net_name, label: rec.net_name, x: rec.probe_x, y: rec.probe_y });
+        setStatus("🔴 红表笔戳这里：" + (res.message || rec.net_name), "ok");
+      });
+      byId("btn-rec-locate-gnd").addEventListener("click", async function () {
+        var rec = state.bringup && state.bringup.recommended;
+        if (!rec) return;
+        var res = await callHost("locate", { primitiveIds: rec.ground_pad_ids, netName: rec.ground_net, label: rec.ground_net, x: rec.ground_x, y: rec.ground_y });
+        setStatus("⚫ 黑表笔按这里（地线）：" + (res.message || rec.ground_net), "ok");
+      });
+
+      byId("btn-quick-ol").addEventListener("click", async function () {
+        if (state.bringupLoading) return;
+        if (!ensurePowerOffConfirmed()) return;
+        var rec = state.bringup && state.bringup.recommended;
+        var targetNet = (rec && rec.net_name) || byId("obs-net").value;
+        if (!targetNet) return;
+        state.observations.push({ id: "obs-" + Date.now(), kind: "resistance", net_name: targetNet, value: 999999, unit: "ohm", is_ol: true });
+        await recomputeBringup();
+        setStatus("✅ 已记下：" + targetNet + " 显示 OL（无穷大）/ 没短路！", "ok");
+      });
+      byId("btn-quick-short").addEventListener("click", async function () {
+        if (state.bringupLoading) return;
+        if (!ensurePowerOffConfirmed()) return;
+        var rec = state.bringup && state.bringup.recommended;
+        var targetNet = (rec && rec.net_name) || byId("obs-net").value;
+        if (!targetNet) return;
+        state.observations.push({ id: "obs-" + Date.now(), kind: "resistance", net_name: targetNet, value: 1, unit: "ohm", is_ol: false });
+        await recomputeBringup();
+        setStatus("⚠️ 已标记 " + targetNet + " 疑似短路！千万别插电，请按下方修板建议排查连锡或焊反。", "err");
+      });
+
+      byId("obs-kind").addEventListener("change", updateObsGuard);
+      byId("btn-add-obs").addEventListener("click", submitManualObs);
+      byId("obs-val").addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !byId("btn-add-obs").disabled) {
+          e.preventDefault();
+          submitManualObs();
+        }
+      });
+
+      byId("btn-clear-obs").addEventListener("click", async function () {
+        state.observations = [];
+        state.powerOffConfirmed = false;
+        syncPowerOffConfirmUI();
+        await recomputeBringup();
+        setStatus("已清空读数，可以重新开始测。");
+      });
+
+      byId("btn-add-rail").addEventListener("click", async function () {
+        if (!state.spec) return;
+        var netName = byId("add-net-select").value;
+        if (!netName) return;
+        var rawV = byId("add-net-volt").value;
+        var defaultGnd = (state.spec.grounds && state.spec.grounds.length === 1) ? state.spec.grounds[0] : null;
+        state.spec.rails.push({
+          net_name: netName,
+          role: byId("add-net-role").value || "output",
+          nominal_voltage_v: rawV === "" ? null : Number(rawV),
+          tolerance_pct: 5.0,
+          min_gnd_resistance_ohm: 50.0,
+          ground_net: defaultGnd,
+          included: true
+        });
+        byId("add-net-volt").value = "";
+        renderSpecTable();
+        await recomputeBringup();
+        setStatus("已把 " + netName + " 加入检查清单！", "ok");
+      });
+
+      byId("btn-export-html").addEventListener("click", async function () {
+        var res = await callHost("exportOfflineHtml", { spec: state.spec, bringup: state.bringup });
+        if (res && res.fallbackDownload && res.html) {
+          var blob = new Blob([res.html], { type: "text/html;charset=utf-8" });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = res.filename || "boardbringup_checklist.html";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          setStatus("已导出离线检查单《" + a.download + "》。下一步：可用浏览器直接离线打开或打印带去焊接台。", "ok");
+        } else if (res && res.ok) {
+          var fn = res.filename ? ("《" + res.filename + "》") : "";
+          setStatus((res.message || ("已导出离线检查单" + fn)) + " 下一步：可离线打开带去焊接台。", "ok");
+        } else {
+          setStatus(((res && res.message) || "导出离线检查单失败。") + " 下一步：请重试或确认磁盘可写。", "warn");
+        }
+      });
+
+      (async function bootstrap() {
+        var ctx = await callHost("getContext", {});
+        if (!ctx || !ctx.ok) {
+          byId("ctx-badge").textContent = "未连接 EDA";
+          if (ctx && ctx.noEda) byId("no-eda-card").classList.remove("hidden");
+          setStatus((ctx && ctx.message) || "请在嘉立创 EDA 顶部 BoardBringup 菜单中打开。", "warn");
+          updateStepper();
+          return;
+        }
+        if (ctx.initialTab === "bringup" || ctx.initialTab === "dft") switchTab(ctx.initialTab);
+        state.canUndo = !!ctx.canUndo;
+        byId("btn-undo").disabled = !state.canUndo;
+        byId("ctx-badge").textContent = ctx.activePcb ? (ctx.projectName + " / " + ctx.activePcb.name) : ctx.projectName;
+        if (ctx.activePcb) {
+          await doScan();
+        } else {
+          renderNeedPcb({
+            needOpenPcb: true,
+            pcbs: ctx.pcbs || [],
+            message: (ctx.pcbs && ctx.pcbs.length)
+              ? "你当前在原理图或主页。点下面按钮打开板子，插件会自动开始检查："
+              : "请先在嘉立创 EDA 里打开你要复刻的 PCB 工程。"
+          });
+          updateStepper();
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

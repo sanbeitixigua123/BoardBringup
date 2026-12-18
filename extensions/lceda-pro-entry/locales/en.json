@@ -1,9 +1,9 @@
 {
-  "displayName": "BoardBringup",
-  "description": "DFT test points and interactive board bring-up for low-voltage DC boards",
-  "openStudio": "Open Studio",
-  "openDft": "DFT before fabrication",
-  "openWorkbench": "Bring-up workbench",
-  "openGuide": "Installation and usage guide",
-  "about": "About BoardBringup"
+  "BoardBringup": "BoardBringup",
+  "打开新手助手（打板前 / 焊接通电）": "Open Beginner Assistant (Pre-Fab / Bringup)",
+  "① 还没打板 · 自动加万用表测点": "1. Pre-Fab · Auto Add Probe Points",
+  "② 板子回来了 · 防冒烟通电排障": "2. Post-Fab · Safe Power-On Guide",
+  "30 秒新手教程": "30s Quick Guide",
+  "高级：外部独立副本工具（可选）": "Advanced: External Isolated Studio",
+  "关于 BoardBringup": "About BoardBringup"
 }

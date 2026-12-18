@@ -4,50 +4,262 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>BoardBringup 安装与使用指引</title>
+  <title>BoardBringup · 30 秒新手教程</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;padding:28px;background:#eef3f7;color:#15334a;font:16px/1.7 system-ui,sans-serif}
-    main{max-width:760px;margin:auto}h1{font-size:26px;margin-top:0}h2{font-size:19px}
-    section{background:white;border:1px solid #c9d6e0;border-radius:12px;padding:18px;margin:18px 0}
-    .button,button{display:inline-block;padding:10px 18px;background:#123b5a;color:white;border:0;border-radius:8px;font:inherit;text-decoration:none;cursor:pointer}
-    button{background:#40647c;margin-left:8px}code{background:#e9f0f5;padding:3px 5px}svg{width:100%;height:auto}
-    a:focus,button:focus{outline:3px solid #d07719;outline-offset:3px}.note{color:#456174}
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #d5e0ec;
+      --text: #13293d;
+      --muted: #4b647a;
+      --primary: #14568d;
+      --accent: #0f766e;
+      --warn-bg: #fff8e1;
+      --warn-bd: #f59e0b;
+      --ok-bg: #dcfce7;
+      --ok-fg: #14532d;
+      --err-bg: #fee2e2;
+      --err-fg: #7f1d1d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 18px 32px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.7 system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+    }
+    main { max-width: 760px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(135deg, #0f2c44 0%, #14568d 100%);
+      color: #fff;
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    .hero h1 { font-size: 21px; margin: 0 0 6px; }
+    .hero p { margin: 0; font-size: 14px; color: #dbeafe; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 18px;
+      margin: 12px 0;
+      box-shadow: 0 1px 3px rgba(15, 44, 68, 0.04);
+    }
+    .card h2 { font-size: 16px; margin: 0 0 8px; color: #0f2c44; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 12px;
+    }
+    .flow-svg { width: 100%; height: auto; display: block; margin-top: 6px; }
+    .meter-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .meter-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      background: #f8fbff;
+    }
+    .meter-card h3 { margin: 0 0 8px; font-size: 14px; }
+    .meter-flex { display: flex; align-items: center; gap: 12px; }
+    .meter-flex svg { flex: 0 0 92px; width: 92px; height: 92px; display: block; }
+    .meter-info { font-size: 12.5px; line-height: 1.55; }
+    .meter-info strong { display: block; color: #0f2c44; margin-bottom: 3px; }
+    .meter-info .m-ok { color: #15803d; }
+    .meter-info .m-err { color: #b91c1c; }
+    .meter-info .m-warn { color: #b45309; }
+    .meter-info .m-sub { color: #64748b; font-size: 11.5px; margin-top: 2px; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .pill-stop { background: var(--err-bg); color: var(--err-fg); }
+    .pill-go { background: var(--ok-bg); color: var(--ok-fg); }
+    ul { margin: 6px 0 0; padding-left: 19px; }
+    li { margin: 4px 0; }
+    .qa-item { border-top: 1px dashed var(--border); padding: 8px 0; }
+    .qa-item:first-of-type { border-top: 0; padding-top: 2px; }
+    .qa-q { font-weight: 700; color: var(--primary); }
+    .qa-a { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+    .button, button {
+      display: inline-block;
+      padding: 8px 15px;
+      background: var(--primary);
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      font: 600 13px/1.2 inherit;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button.sec { background: #47647d; margin-left: 8px; }
+    code { background: #e8f0f8; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+    .note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+    details { margin-top: 8px; }
+    summary { cursor: pointer; font-weight: 600; color: var(--primary); }
   </style>
 </head>
-<body><main>
-  <h1>BoardBringup · 从工程到可测、可排障</h1>
-  <p>此页可离线使用。请先在本机安装 Python 3.11 或更新版本及 BoardBringup，再安装入口扩展。</p>
-  <section>
-    <h2>1 · 一键配置入口</h2>
-    <p>在 BoardBringup 项目目录双击 <code>安装EDA插件.bat</code>，生成扩展并注册当前 Windows 用户的唤起协议。</p>
-    <svg viewBox="0 0 620 88" role="img" aria-label="运行安装脚本，生成扩展文件并注册协议">
-      <rect x="1" y="1" width="250" height="72" rx="10" fill="#123b5a"/><text x="20" y="44" fill="white" font-size="18">安装EDA插件.bat</text>
-      <path d="M268 37h60m-12-10 12 10-12 10" fill="none" stroke="#40647c" stroke-width="3"/>
-      <rect x="345" y="1" width="274" height="72" rx="10" fill="#e9f0f5"/><text x="365" y="32" fill="#15334a" font-size="17">生成 .eext 文件</text><text x="365" y="57" fill="#15334a" font-size="17">注册 boardbringup 协议</text>
-    </svg>
-  </section>
-  <section>
-    <h2>2 · 在 EDA 中加载扩展</h2>
-    <p>嘉立创 EDA 专业版：<strong>设置 → 扩展 → 扩展管理器 → 加载扩展</strong>，选择安装脚本生成的 <code>boardbringup-entry_v1.5.0.eext</code>。</p>
-    <p>加载后，在主页、原理图或 PCB 的 <strong>BoardBringup</strong> 菜单选择「打开 Studio」「投板前 DFT」或「回板排障工作台」。</p>
-  </section>
-  <section>
-    <h2>3 · 立即唤起</h2>
-    <a class="button" href="boardbringup://launch?v=1&amp;action=open" target="_blank" rel="noopener">打开 BoardBringup</a>
-    <button id="fallback" type="button">备用唤起</button>
-    <p id="status" role="status" aria-live="polite" class="note">浏览器可能询问是否允许打开本机应用。</p>
-    <p>未注册协议或点击后无响应时，请运行 <code>安装EDA插件.bat</code>。也可运行 <code>启动BoardBringup.bat</code> 直接打开工作台。</p>
-    <p class="note">工程名称只用于显示提示；请在 Studio 内选择并确认工程。首次启动服务可能需要几秒钟。</p>
-  </section>
-</main>
-<script>
-  document.getElementById("fallback").addEventListener("click", function () {
-    try {
-      var opened = window.open("boardbringup://launch?v=1&action=open", "_blank", "noopener");
-      document.getElementById("status").textContent = opened ? "已请求打开本机应用。" : "已请求唤起；若无响应，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。";
-    } catch (error) {
-      document.getElementById("status").textContent = "唤起被阻止，请运行 安装EDA插件.bat 或 启动BoardBringup.bat。";
-    }
-  });
-</script>
-</body></html>
+<body>
+  <main>
+    <header class="hero">
+      <h1>30 秒学会安全复刻开源板（告别一插电就冒烟）</h1>
+      <p>全程在嘉立创 EDA 里完成，不用装 Python。先在打板前留好<strong>“测点”（给万用表金属笔尖戳的专用圆形小焊盘）</strong>，回板后再按防呆清单核对极性、拔电测短路、最后放心插电查电压。</p>
+    </header>
+
+    <section class="card">
+      <h2>完整 4 步防冒烟路线图</h2>
+      <svg class="flow-svg" viewBox="0 0 720 112" role="img" aria-label="四步防冒烟复刻流程：打板前加测点、焊前看防呆、断电测短路、安全通电查电压">
+        <rect x="4" y="12" width="156" height="86" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+        <text x="18" y="36" font-size="12" font-weight="700" fill="#1d4ed8">第 1 步 · 还没打板</text>
+        <text x="18" y="57" font-size="14" font-weight="700" fill="#0f2c44">自动加万用表测点</text>
+        <text x="18" y="77" font-size="11.5" fill="#475569">电源线补圆焊盘，自动查错</text>
+
+        <path d="M164 55 L186 55" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+        <polygon points="185,50 193,55 185,60" fill="#64748b"/>
+
+        <rect x="194" y="12" width="156" height="86" rx="12" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+        <text x="208" y="36" font-size="12" font-weight="700" fill="#b45309">第 2 步 · 焊接检查</text>
+        <text x="208" y="57" font-size="14" font-weight="700" fill="#0f2c44">核对易焊反元件</text>
+        <text x="208" y="77" font-size="11.5" fill="#475569">一键亮出稳压/二极管/电容</text>
+
+        <path d="M354 55 L376 55" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+        <polygon points="375,50 383,55 375,60" fill="#64748b"/>
+
+        <rect x="384" y="12" width="156" height="86" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+        <text x="398" y="36" font-size="12" font-weight="700" fill="#b91c1c">第 3 步 · 严禁插电</text>
+        <text x="398" y="57" font-size="14" font-weight="700" fill="#0f2c44">断电电阻防短路</text>
+        <text x="398" y="77" font-size="11.5" fill="#475569">电阻档/蜂鸣档先排雷</text>
+
+        <path d="M544 55 L566 55" stroke="#64748b" stroke-width="2" stroke-linecap="round"/>
+        <polygon points="565,50 573,55 565,60" fill="#64748b"/>
+
+        <rect x="574" y="12" width="142" height="86" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+        <text x="588" y="36" font-size="12" font-weight="700" fill="#047857">第 4 步 · 安全解锁</text>
+        <text x="588" y="57" font-size="14" font-weight="700" fill="#0f2c44">通电查电压排障</text>
+        <text x="588" y="77" font-size="11.5" fill="#475569">填读数直接给修板建议</text>
+      </svg>
+    </section>
+
+    <div class="grid-2">
+      <section class="card" style="margin:0">
+        <h2>场景 ①：还没去嘉立创打板？</h2>
+        <ul>
+          <li>打开开源工程的 PCB（建议先另存一份副本），点顶部菜单 <strong>BoardBringup → ① 还没打板 · 自动加万用表测点</strong>。</li>
+          <li>直接点蓝色大按钮 <strong>「一键给电源线加测点」</strong>，插件会自动找空位给 5V / 3.3V 等电源线加上圆焊盘。</li>
+          <li>加完会自动跑 4 项原生安全检查（位置核对、断开飞线、板子设计规则、测试点清单）；若未通过会自动尝试回滚并如实汇报是否清空，随时也能按 <code>Ctrl+Z</code> 核查撤销。</li>
+        </ul>
+      </section>
+
+      <section class="card" style="margin:0">
+        <h2>场景 ②：板子打回来焊好了，不敢插电？</h2>
+        <ul>
+          <li>点顶部菜单 <strong>BoardBringup → ② 板子回来了 · 防冒烟通电排障</strong>。</li>
+          <li><strong>先看防呆清单</strong>：点按钮让软件亮出稳压芯片、二极管、电解/钽电容，肉眼复查方向没焊反。</li>
+          <li><strong>再拔电测短路</strong>：点红/黑按钮看表笔戳哪，没响/显示 OL 直接点绿色快捷按钮；全通过后才插电测电压，有异常立刻给大白话修板建议。</li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>万用表只需要记住这 2 个档位</h2>
+      <div class="meter-grid">
+        <div class="meter-card">
+          <span class="pill pill-stop">❌ 板子必须完全断电</span>
+          <h3>断电防短路：拧到「Ω 电阻档」或「蜂鸣档」</h3>
+          <div class="meter-flex">
+            <svg viewBox="0 0 96 96" role="img" aria-label="万用表电阻档旋钮示意图">
+              <rect x="4" y="4" width="88" height="88" rx="11" fill="#1e293b"/>
+              <rect x="14" y="12" width="68" height="24" rx="4" fill="#e2e8f0"/>
+              <text x="48" y="29" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0f172a">OL / 1.</text>
+              <circle cx="48" cy="64" r="20" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+              <line x1="48" y1="64" x2="64" y2="54" stroke="#f59e0b" stroke-width="3.5" stroke-linecap="round"/>
+              <text x="72" y="56" font-size="10.5" font-weight="800" fill="#fbbf24">Ω</text>
+            </svg>
+            <div class="meter-info">
+              <strong>红笔插 VΩmA · 黑笔插 COM</strong>
+              <div class="m-ok">• 显示 OL / 1. / 没响 = 没短路</div>
+              <div class="m-err">• 长响 / 小于 50Ω = 疑似短路</div>
+              <div class="m-sub">切记拔掉 USB 和电池再测</div>
+            </div>
+          </div>
+        </div>
+        <div class="meter-card">
+          <span class="pill pill-go">⚡ 防短路全通过后再插电</span>
+          <h3>通电查电压：拧到「V⎓ 直流电压 20V 档」</h3>
+          <div class="meter-flex">
+            <svg viewBox="0 0 96 96" role="img" aria-label="万用表直流电压档旋钮示意图">
+              <rect x="4" y="4" width="88" height="88" rx="11" fill="#1e293b"/>
+              <rect x="14" y="12" width="68" height="24" rx="4" fill="#dcfce7"/>
+              <text x="48" y="29" text-anchor="middle" font-size="11.5" font-weight="800" fill="#14532d">3.30 V</text>
+              <circle cx="48" cy="64" r="20" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+              <line x1="48" y1="64" x2="32" y2="54" stroke="#22c55e" stroke-width="3.5" stroke-linecap="round"/>
+              <text x="15" y="56" font-size="10.5" font-weight="800" fill="#4ade80">V⎓</text>
+            </svg>
+            <div class="meter-info">
+              <strong>黑笔按地线 · 红笔戳电源测点</strong>
+              <div class="m-ok">• 接近 5V / 3.3V (±5%) = 正常</div>
+              <div class="m-warn">• 接近 0V 或偏低 = 看修板建议</div>
+              <div class="m-sub">有可调电源建议先限流 0.2~0.5A</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note"><strong>安全边界提示：</strong>OL（无穷大）/ 蜂鸣不长响及 50Ω 仅作为防明显短路的初筛参考（板子大电容充电时蜂鸣档可能会“嘀”一声瞬响后消失，属正常现象），不是绝对安全认证；读数不确定时切勿急着插电。</p>
+    </section>
+
+    <section class="card">
+      <h2>新手最常问的 3 个问题</h2>
+      <div class="qa-item">
+        <div class="qa-q">1. 万用表屏幕显示 OL 或左边一个“1.”是什么意思？</div>
+        <p class="qa-a">表示阻值非常大、没有短路（是好消息！）。直接在插件里点绿色按钮「万用表显示 OL / 没响」就行，不用自己编数字。</p>
+      </div>
+      <div class="qa-item">
+        <div class="qa-q">2. 一键加测点会不会把别人画好的开源板改出设计报错？</div>
+        <p class="qa-a">插件会避开铜皮、板框和附近焊盘，并在加完后自动跑 4 项安全检查（含板子原生设计规则和飞线）；若任一项未通过会自动尝试回滚并如实汇报结果。仍建议修改前先另存一份工程副本，有异常随时按 <code>Ctrl+Z</code> 核查。</p>
+      </div>
+      <div class="qa-item">
+        <div class="qa-q">3. 为什么插件拦着不让我直接测电压？</div>
+        <p class="qa-a">手焊贴片元件最容易在 USB 口或稳压芯片脚之间连锡短路。如果直接插电，轻则冒烟烧芯片，重则烧电脑 USB 口。花 30 秒先拔电测阻值能避开 90% 翻车。</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>高级模式（老手可选）</h2>
+      <p class="note">如果你需要命令行自动化批量测试或外部独立副本 5 门禁工作台，可展开下方唤起外部工具；日常复刻完全不需要。</p>
+      <details>
+        <summary>展开外部独立副本工作台唤起入口</summary>
+        <p style="margin-top:10px">
+          <a class="button" href="boardbringup://launch?v=1&amp;action=open" target="_blank" rel="noopener">打开外部独立副本工具</a>
+          <button id="fallback" class="sec" type="button">备用唤起</button>
+        </p>
+        <p id="status" role="status" aria-live="polite" class="note">日常推荐直接用顶部菜单「打开新手助手」。</p>
+      </details>
+    </section>
+  </main>
+  <script>
+    (function () {
+      "use strict";
+      var btn = document.getElementById("fallback");
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        try {
+          var opened = window.open("boardbringup://launch?v=1&action=open", "_blank", "noopener");
+          document.getElementById("status").textContent = opened ? "已请求唤起外部独立副本工具。" : "若未安装外部工具，请直接用内置新手助手。";
+        } catch (error) {
+          document.getElementById("status").textContent = "外部唤起被阻止，请直接用内置新手助手。";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
