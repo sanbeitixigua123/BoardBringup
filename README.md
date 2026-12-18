@@ -179,7 +179,9 @@ docs/
   phase0/phase0_summary.md
   acceptance/{board_a_l3.md,board_b_l4.md,board_c_refusal.md}
   acceptance/live_bench_template.md      # 带电样板实测采集与回归模板（目标 ④ 标准化记录）
-  demo/demo_script.md                    # 端到端演示录屏分镜脚本
+  demo/demo_script.md                    # V1.5 端到端演示录屏分镜脚本（含 `.eext` 插件、Studio UI V3、5 门禁与一键复跑）
+  demo/submission_post.md                # 参赛提交帖与评审速览稿（含 `#嘉立创EDA AI生态热身赛`）
+  demo/media_checklist.md                # 6 图 + 1 视频演示素材采集、脱敏与回填清单
 ```
 
 **分层约束**：只有 `eda/` 持有可执行文件调用、固定桥脚本与离线格式/SQLite 细节；`dft/` 只消费 `CircuitIR` 与 `EDA` 边界 DTO，不直接触达原生 API；`verification/` 只依据后端回读证据判定；入口层不做业务判断。
@@ -327,6 +329,29 @@ docs/
 
 > 口径：上述回归在真实 Edge（Playwright 驱动）内核实测，浏览器侧 `CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`，全程源工程 SHA256 零变动。该回归为外部浏览器验证，不计入 `unittest` 的 330 项统计。
 
+### 4.7 界面与演示预览（截图与视频槽位）
+
+> 以下演示素材槽位由 [`docs/demo/media_checklist.md`](docs/demo/media_checklist.md) 统一约定；截图与视频尚未录屏落盘，状态统一诚实标注为 `待采集`，不虚标已完成。
+
+| 编号 | 目标路径 / 位置 | 画面要点 | 当前状态 |
+| --- | --- | --- | --- |
+| 01 | `docs/demo/images/01_eda_eext_menu.png` | 嘉立创 EDA 专业版顶部 `BoardBringup` 菜单五项入口 | 待采集 |
+| 02 | `docs/demo/images/02_studio_inspect_and_sessions.png` | Studio 标签 1 只读体检与 `lceda-pro` 状态 | 待采集 |
+| 03 | `docs/demo/images/03_studio_dft_canvas.png` | Studio 标签 2 交互式 CAD 画布与 5 图层开关 | 待采集 |
+| 04 | `docs/demo/images/04_dft_gates_and_refusal.png` | 5 道 Fail-Closed 门禁全绿与 `BoardC_Refusal` 中文拒写原因 | 待采集 |
+| 05 | `docs/demo/images/05_studio_spec_and_preview.png` | Studio 标签 3 Spec 确认与离线工作台沙盒预览 | 待采集 |
+| 06 | `docs/demo/images/06_eda_delivery_testpoint.png` | EDA 交付副本原生 `TEST` 焊盘 / `L4` 短支路与丝印 | 待采集 |
+| 视频 | 演示视频（完整版 3–5 分钟 + 2 分钟快览） | 端到端串联镜段 1–6 与一键复跑结论 | 待采集 |
+
+> 截图落盘后移除外层注释即可在 GitHub 展示，当前保持注释以避免破图。
+
+<!-- ![嘉立创 EDA 专业版顶部 BoardBringup 菜单](docs/demo/images/01_eda_eext_menu.png) -->
+<!-- ![Studio 标签 1 只读体检与 lceda-pro 状态](docs/demo/images/02_studio_inspect_and_sessions.png) -->
+<!-- ![Studio 标签 2 交互式 CAD 画布](docs/demo/images/03_studio_dft_canvas.png) -->
+<!-- ![5 道门禁与中文拒写原因](docs/demo/images/04_dft_gates_and_refusal.png) -->
+<!-- ![Studio 标签 3 Spec 确认与沙盒预览](docs/demo/images/05_studio_spec_and_preview.png) -->
+<!-- ![EDA 交付副本原生 TEST 焊盘与丝印](docs/demo/images/06_eda_delivery_testpoint.png) -->
+
 ---
 
 ## 5. Phase 0 官方 CLI 实证摘要
@@ -459,7 +484,7 @@ python scripts/install_eext.py
 | ② | **6/6 反例拒绝交付**，产出 0 个被误放行的副本：C 板验同网满铺、禁布相交、板框越界、异网冲突；A/B 验分页不完整与 `INCOMPLETE_RESULT` 注入 | 拒写原因、阶段记录、隔离副本清单 | 6/6 拒绝且 0 个泄漏副本：`BoardC_Refusal` 4 项几何拒写（`NET_POUR` → `POUR_COLLISION`；`NET_KEEPOUT` → `KEEPOUT_OR_FILL_COLLISION`；`NET_EDGE` 主因 `KEEPOUT_OR_FILL_COLLISION`、`detail_codes` 含 `OUTLINE_OR_CLEARANCE_COLLISION`；`NET_DENSE` → `FOREIGN_COPPER_COLLISION`，均 `RC=2`）+ 2 项真实后端注入失败（`BoardA_L3` 的 `ratline_zero` 分页不完整、`BoardB_L4` 的 `detailed_drc` `INCOMPLETE_RESULT`，均 `rejected`、0 输出）。验收记录：[`docs/acceptance/board_c_refusal.md`](docs/acceptance/board_c_refusal.md) | `已实证` |
 | ③ | **3/3 原创工程**（A/B/C）在干净环境各复跑 2 次，得到一致的规范化结论，源 SHA256 改动为 0 | 输入指纹、运行记录、输出摘要（含复用/补点/拒写三类结果） | 3 个原始 `.eprj3` 工程（`BoardA_L3`、`BoardB_L4`、`BoardC_Refusal`）均连续 2 次执行 `inspect --mode online`、`inspect --mode offline` 与 `dft plan --mode online`，`snapshot_id` 与各项决策完全一致，源工程 SHA256 0 改动 | `已实证` |
 | ④ | **2/2 带电样板**各记录至少 2 组真实工况，并各验证至少 1 次故障域与下一测量建议切换 | 测量值、时间、规则命中、推荐变更记录 | 核心软件诊断引擎、断电电阻前置门禁、前置阶段锁与离线 HTML5/SVG 工作台均已实现，并在真实 `BoardA_L3` / `BoardB_L4` 快照 + `examples/specs/*.yaml` 上验证（多工况切换：断电阶段锁定 → 电阻阶段解锁 → 压降故障域 `rail:3V3_LDO = suspect`、`rail:VIN_5V = ruled_out`）；已备齐标准化实物采集与回归模板 [`docs/acceptance/live_bench_template.md`](docs/acceptance/live_bench_template.md)，待补 2 块带电物理样板实测数据 | `进行中` |
-| ⑤ | **1 段端到端演示、3 份样板验收记录、1 份可复跑 README**，能逐项追溯目标 ①–④ | 演示视频、验收记录、版本与证据位置索引 | 3 份实证样板验收记录（`docs/acceptance/`）与可复跑 `README.md` 已完成；已备齐录屏分镜脚本 [`docs/demo/demo_script.md`](docs/demo/demo_script.md) 与已真机跑通的一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)，待完成演示视频录制 | `进行中` |
+| ⑤ | **1 段端到端演示、3 份样板验收记录、1 份可复跑 README**，能逐项追溯目标 ①–④ | 演示视频、验收记录、版本与证据位置索引 | 3 份实证样板验收记录（`docs/acceptance/`）与可复跑 `README.md` 已完成；已备齐 V1.5 分镜脚本 [`docs/demo/demo_script.md`](docs/demo/demo_script.md)、参赛提交文案 [`docs/demo/submission_post.md`](docs/demo/submission_post.md) 与 6 图+1 视频采集清单 [`docs/demo/media_checklist.md`](docs/demo/media_checklist.md)，以及已真机跑通的一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)，待完成视频录制与截图回填 | `进行中` |
 
 ### 8.1 V1.5 + `.eext` 验证实证清单
 
@@ -587,7 +612,9 @@ python scripts/run_demo.py --skip-eda --out-dir <demo_out_offline> --json
 | [`docs/acceptance/board_b_l4.md`](docs/acceptance/board_b_l4.md) | B 板 strict `L4` 正例验收记录：短支路 + 丝印与门禁证据 |
 | [`docs/acceptance/board_c_refusal.md`](docs/acceptance/board_c_refusal.md) | C 板几何拒写与 A/B 后端注入失败共 6 项反例验收记录 |
 | [`docs/acceptance/live_bench_template.md`](docs/acceptance/live_bench_template.md) | 带电样板实测采集与回归模板：工况记录、规则命中与测量建议变更的标准格式 |
-| [`docs/demo/demo_script.md`](docs/demo/demo_script.md) | 端到端演示录屏分镜脚本（对应量化目标 ⑤） |
+| [`docs/demo/demo_script.md`](docs/demo/demo_script.md) | V1.5 端到端演示录屏分镜脚本（含 `.eext` 插件、Studio UI V3、5 门禁与一键复跑，对应量化目标 ⑤） |
+| [`docs/demo/submission_post.md`](docs/demo/submission_post.md) | 参赛提交帖与评审速览稿（含 `#嘉立创EDA AI生态热身赛`） |
+| [`docs/demo/media_checklist.md`](docs/demo/media_checklist.md) | 6 图 + 1 视频演示素材采集、脱敏与回填清单 |
 
 ---
 
