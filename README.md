@@ -4,7 +4,9 @@
 
 **#嘉立创EDA AI生态热身赛**
 
-> **普通嘉立创 EDA 用户推荐的开箱入口（V1.5）**：双击根目录 [`启动BoardBringup.bat`](启动BoardBringup.bat)，或运行 `python -m boardbringup ui`。浏览器会自动打开仅绑定 `127.0.0.1` 的本地 Web Studio，中文三步向导即可完成工程选择 → 只读检查 / DFT 规划（含 SVG 地图与 5 门禁进度）→ Spec 推断确认 → 离线工作台导出；无需手写 YAML，无需命令行记忆参数。
+> **普通嘉立创 EDA 用户推荐的开箱入口（V2.0 · 全程在嘉立创 EDA 内操作，零 Python 依赖）**：在嘉立创 EDA 专业版依次进入 **设置 → 扩展 → 扩展管理器 → 加载扩展**，选择 [`dist/boardbringup-entry_v2.0.0.eext`](dist/boardbringup-entry_v2.0.0.eext)；打开任意 PCB 后点击顶部菜单 **BoardBringup → 打开新手助手（打板前 / 焊接通电）**，即可在软件内部按 4 步进度向导一键扫描当前 PCB、用红/黑表笔（含地线）一键高亮画布、查看易焊反元件「焊接防呆清单」（`soldering_watchlist`）与内联 SVG 万用表档位示意、执行原生独立 `CommandGroup` 事务 + 4 道 Fail-Closed 门禁自动补点（全几何字段快照指纹防过期、任一门禁不通过自动回滚并重读核验零残留、通过后按精确 ID 独立撤销不伤用户编辑），以及使用断电防冒烟安全锁、上下游电源拓扑芯片级排障与严格 CSP 单文件离线 HTML 导出。
+>
+> **高级模式（可选 · 独立副本 5 门禁 + 自动化批量验收）**：需要严格独立副本与销毁重开 5 门禁交付时，仍可双击根目录 [`启动BoardBringup.bat`](启动BoardBringup.bat) 或运行 `python -m boardbringup ui` / CLI 命令。
 
 ---
 
@@ -12,8 +14,8 @@
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 所处阶段 | **Phase 0、Phase 1、Phase 2、Phase 3 与 V1.5 Studio 均已实现并验证**：Phase 2 覆盖 DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁，三块原创板 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 的严格写入正例、安全拒写反例与确定性重跑全部实证；Phase 3 覆盖表驱动诊断模板、焊接顺序指引、故障域诊断引擎、Grounded LLM 选择器、离线 HTML5/SVG 工作台与 `diagnose` / `workbench export` CLI，并完成 Codex 交叉审查 P1/P2 加固；**V1.5 落地「开箱即点」本地 Web Studio 与零手写 YAML Spec 确定性推断**：双击 `启动BoardBringup.bat` 或 `python -m boardbringup ui` 即可在浏览器完成只读检查、DFT 规划、Spec 推断/确认与离线工作台导出；**V1.5 真机可用性修复与 `.eext` 入口插件**：修复 Windows 弹窗工作线程 Tk 死锁、样板首次点击、默认 `auto` 完整快照交付、Spec 防抖与确认刷新竞态、页面刷新 `sessionStorage` 会话恢复，新增隔离预览一次性 `preview-ticket`、「当前嘉立创 EDA 中已打开的工程」只读导入面板，以及嘉立创 EDA 专业版 `.eext` 顶部菜单入口与零管理员 `boardbringup://` 唤起协议；**V1.5 Studio UI V3 工作台升级**：紧凑吸顶壳 + WAI-ARIA 三标签页、交互式 CAD 板图画布、逐网络决策筛选与预设、多告警折叠与中文化，并完成 Edge（Playwright）端到端回归 |
-| 代码状态 | `src/boardbringup/`、`tests/` 与 `extensions/lceda-pro-entry/` 已落地；`python -m unittest discover -s tests` 实测 **`Ran 330 tests`，`OK`**（退出码 `0`），其中 `tests/contract/test_studio_server.py` 29 项覆盖 CLI 复用隔离、停机守卫与 HTTP/安全合约、`tests/contract/test_lceda_cli_adapter.py` 44 项含单文件 `.eprj2` 会话探测、直接路径校验与 DRC 矛盾态拦截验证；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库；仓库已附带 MIT [LICENSE](LICENSE)、一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)、双击启动器 [`启动BoardBringup.bat`](启动BoardBringup.bat)、一键插件安装器 [`安装EDA插件.bat`](安装EDA插件.bat) 与确定性构建产物 `dist/boardbringup-entry_v1.5.0.eext` |
+| 所处阶段 | **Phase 0–3、V1.5 独立副本 Studio 与 V2.0 嘉立创 EDA 原生内置 `.eext` 新手助手均已实现并通过 8 轮 Codex 互审放行**：**V2.0 原生内置插件**把只读采集、保守几何 `L0/L1/L3/L4` 选址、4 步进度向导与「万用表速查」、红/黑表笔（含地线）画布一键高亮、易焊反元件「焊接防呆清单」（`soldering_watchlist`）、内联 SVG 万用表档位示意、精确 ID 独立 `CommandGroup` 事务 + 4 道 Fail-Closed 门禁（全几何字段快照指纹防过期、严格回滚重读核验、零全局误撤）、零 YAML 电源轨推断、上下游拓扑芯片位号级修板建议、多地线引导与负压接反提醒、纯本地演示预览，以及宿主/演示双路径严格 CSP 离线 HTML 导出完整搬进 `dist/boardbringup-entry_v2.0.0.eext`（7 个成员、SHA256 `a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`、与 `launcher.py` `_BUNDLED_EXTENSION` 字节一致、零 Python 依赖），已完成 8 轮 Codex 独立只读交叉审查（终审 0 严重 / 0 一般 / 0 建议，前端/引擎/综合易用性 9/10）与 `BoardA_L3`/`BoardB_L4`/`BoardC_Refusal` 三块原创板真机复验；Phase 2/3 与 V1.5 独立副本 5 门禁 Studio / CLI 全部完整保留、零退化 |
+| 代码状态 | `src/boardbringup/`、`tests/` 与 `extensions/lceda-pro-entry/` 已落地；`python -m unittest discover -s tests` 实测 **`Ran 334 tests`，`OK`**（退出码 `0`），其中 `tests/contract/test_eext_package.py` **16 项**覆盖 V2.0 打包安全、`iframe/panel.html` 与 `guide.html` 严格 CSP/无 `innerHTML`、独立隔离的写入/撤销事务状态机场景 A/B1/B2、逐字段快照指纹防过期拦截、CSV 全局唯一编号、开源板信号网过滤、焊接防呆分类优先级与双路径离线导出严格 CSP，`tests/contract/test_studio_server.py` 29 项、`tests/contract/test_lceda_cli_adapter.py` 44 项；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js`、`node -c extensions/lceda-pro-entry/dist/index.js` 与面板/教程内联 `<script>` 语法检查均通过（退出码 `0`）；本机已完成可编辑安装且指向本仓库；仓库已附带 MIT [LICENSE](LICENSE)、一键演示脚本 [`scripts/run_demo.py`](scripts/run_demo.py)、双击启动器 [`启动BoardBringup.bat`](启动BoardBringup.bat)、一键插件安装器 [`安装EDA插件.bat`](安装EDA插件.bat) 与确定性构建产物 `dist/boardbringup-entry_v2.0.0.eext` |
 | 只读底座 | `.eprj3`（目录与 manifest 两种输入）与 `.eprj2` 离线读取器、官方 CLI 在线适配器共用同一条规范化链路，产出同一 `CircuitIR`；`.eprj3` / `.epcb2` 已完成真实工程的原生字段映射（`eda/offline/eprj3.py`），工程根目录受路径逃逸与符号链接防护 |
 | 原创验收工程 | `examples/boards/{BoardA_L3,BoardB_L4,BoardC_Refusal}` 三块脱敏原创 `.eprj3` 工程，配套规格 `examples/specs/{board_a_spec.yaml,board_b_spec.yaml}` 与验收记录 `docs/acceptance/*` |
 | DFT 规划 | `plan_dft` 支持 `L0_existing_testpoint`、`L1_exposed_pad`（要求已验证 `exposed=True`）、`L3_direct_testpoint`、`L4_short_stub_testpoint`；`L2`、背面布放、覆铜重铺为显式禁用的扩展插槽 |
@@ -27,7 +29,7 @@
 | 隔离预览（V1.5） | **已实现并契约覆盖**：工作台预览先经 `POST /api/v1/artifacts/<id>/preview-ticket` 取得一次性 `preview-ticket`（60 s TTL、单次消费），再由 `/preview/<ticket>` 返回产物；响应使用独立 CSP `sandbox allow-scripts`，**不继承宿主严格 CSP**，内联样式与脚本可正常运行，同时保持零 `X-Studio-Token` 隔离 |
 | Spec 推断（V1.5） | **已实现并契约覆盖**：`diagnosis/inference.py` 以零 LLM 方式从 `CircuitIR` 确定性推断 Spec 草稿（`BoardA_L3` / `BoardB_L4` 实测），多地网络显式要求指定参考地，`draft` / `stale` / `confirmed` 状态机与检查覆盖清单防删改绕过，默认 50Ω 参考值必须显式确认，`PlanApproval` 以 `options_hash` 绑定所见即所批 |
 | 当前 EDA 工程导入（V1.5） | **已实现并契约覆盖**：Studio 通过 `lceda-pro session list` 仅读取 `status=alive` 且 `origin=user` 的活跃 GUI 会话路径，面板「当前嘉立创 EDA 中已打开的工程」一键登记为只读授权，随后在独立副本上分析；界面只显示父目录名/工程名摘要，不展示本机完整路径，不接管、不关闭也不写入 GUI 会话。**本地单文件会话识别修复**：当会话无本地路径时，经只读桥读取 `getCurrentProjectInfo().name`，对无扩展名的工程名追加 `.eprj3` / `.eprj2` 后缀探针定位本机工作区内的单文件工程，不再误判为云端工程；路径经严格符号链接校验与 `is_relative_to(team_root)` 防越界，越界即拒绝该会话；全程源工程 SHA256 零变动。无法定位时才标记为「纯云端工程」并提示导出/另存后导入 |
-| EDA 入口插件（V1.5） | **已实现并实测**：`extensions/lceda-pro-entry/` 确定性打包为 `dist/boardbringup-entry_v1.5.0.eext`（6 个成员、固定时间戳、SHA256 可复核），在 `home` / `schematic` / `pcb` 顶部注册 **BoardBringup** 菜单；`安装EDA插件.bat` 或 `boardbringup install-eext` 自动构建校验并仅注册当前 Windows 用户 `boardbringup://` 协议（HKCU，零管理员权限、复用单实例），不读写嘉立创 EDA IndexedDB，不改动任何源工程 |
+| EDA 原生内置插件（V2.0） | **已通过 8 轮 Codex 互审放行并完成三块真实板卡复验**：`extensions/lceda-pro-entry/` 升级为面向复刻新手的纯原生内嵌工作台，确定性打包为 `dist/boardbringup-entry_v2.0.0.eext`（7 个成员、固定时间戳、零 Python 依赖、SHA256 `a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`，与 `launcher.py` `_BUNDLED_EXTENSION` 字节一致）；在 `home` / `schematic` / `pcb` 顶部注册 6 项中文菜单（`打开新手助手（打板前 / 焊接通电）`、`① 还没打板 · 自动加万用表测点`、`② 板子回来了 · 防冒烟通电排障`、`30 秒新手教程`、`高级：外部独立副本工具（可选）`、`关于 BoardBringup`），内嵌 `iframe/panel.html` 与 `iframe/guide.html` 提供 4 步进度向导与「万用表速查」、红/黑表笔（含地线）画布一键高亮、「显示 OL / 没响」快捷录入、内联 SVG 万用表档位示意、易焊反元件「焊接防呆清单」（`soldering_watchlist`）、电源上下游拓扑点名具体芯片位号修板建议、多地线内联引导卡、负电压表笔接反提醒、纯本地演示预览模式，以及精确 ID 独立命令组撤销（零全局误撤）、全几何字段快照指纹防过期、RFC4180 CSV 全局唯一匹配、严格回滚重读核验与宿主/演示双路径严格 CSP 离线导出；已在真实 `lceda-pro` + `BoardA_L3`/`BoardB_L4`/`BoardC_Refusal` 三板复验通过，源工程 SHA256 零变动、残留 headless 会话为 0；保留高级外部独立副本入口与 `boardbringup://` HKCU 协议 |
 
 > 说明：`examples/boards/` 下的三块工程均为本项目自建的脱敏原创样板，不含任何私有工程、用户名或本地绝对路径；所有结论以真实执行记录与 `docs/acceptance/*` 为准。五项量化验收目标按证据逐项标注：①②③ 已实证，④⑤ 仍为进行中，**不存在无证据的"已通过"标注**。
 
@@ -145,10 +147,11 @@ src/boardbringup/
     payload.py                   # 工作台 JSON 载荷与 XSS 安全 JSON 转义
     _script.py                   # 内联客户端脚本（规则/安全实时评估、观测导入导出）
     generator.py                 # 自包含离线 HTML5 + 交互式 SVG 生成
-extensions/lceda-pro-entry/      # 嘉立创 EDA 专业版入口插件源码（打包为 .eext，不参与 Python 包）
-  extension.json                 # 插件清单：uuid、engines.eda、home/schematic/pcb 顶部菜单与 registerFn
-  dist/index.js                  # 入口逻辑：菜单注册、boardbringup://launch 唤起、离线指引回退；无网络/凭证/绝对路径
-  iframe/guide.html              # 离线安装与使用指引（CSP connect-src 'none'，无 fetch/XHR）
+extensions/lceda-pro-entry/      # 嘉立创 EDA 专业版原生内置全功能插件源码（打包为 .eext，零 Python 依赖）
+  extension.json                 # 插件清单：v2.0.0、uuid、engines.eda、home/schematic/pcb 顶部 6 项菜单
+  dist/index.js                  # 原生纯 JS 引擎与 RPC 宿主：L0/L1/L3/L4 规划、全几何字段指纹防过期、红/黑表笔画布高亮、精确 ID 独立命令组事务+4门禁严格回滚重读、RFC4180 CSV 唯一匹配、焊接防呆清单与上下游芯片级排障
+  iframe/panel.html              # 嘉立创 EDA 内嵌新手助手工作台（4 步向导、SVG 万用表档位示意、OL/没响快捷录入、纯本地演示模式与严格 CSP 双路径离线导出，无外链、无 innerHTML）
+  iframe/guide.html              # 30 秒新手图解教程与高级外部独立副本回退入口（严格 CSP connect-src 'none'）
   images/logo.png                # 插件 Logo（PNG）
   locales/{zh-Hans,en}.json      # 中文/英文文案
 tests/
@@ -164,13 +167,13 @@ tests/
   contract/test_workbench_and_phase3_cli.py  # 17 项：诊断/工作台 CLI、LLM opt-in 参数、离线 HTML、XSS、观测导入导出，以及 run_demo 合并拒写与快照复用契约
   contract/test_application_services.py  # 36 项：PathGrant 不覆盖分配、协调器单线程/文件锁/取消/幂等、PlanApproval 与 options_hash
   contract/test_studio_server.py         # 29 项：loopback 绑定、Host/Origin/token 拒绝、静态白名单、preview-ticket 隔离、请求上限、停机守卫、CLI 单实例复用与活跃会话只读识别
-  contract/test_eext_package.py          # 12 项：URI 白名单、字节确定性打包、清单/入口契约、单实例复用、超时进程回收与伪造状态回退
+  contract/test_eext_package.py          # 16 项：URI 白名单、v2.0.0 字节确定性打包、panel/guide 严格 CSP、独立命令组事务状态机 A/B1/B2、逐字段指纹防过期、CSV 全局唯一编号、信号网过滤、焊接防呆优先级与双路径离线导出严格 CSP
 scripts/
   run_demo.py                    # 一键可复现演示：单次合并 BoardC_Refusal 4 网拒写 + 复用已落盘 CircuitIR 快照（在线 CLI 14→7 次、lceda-pro 会话 15→8 次）；--skip-eda 离线与完整 lceda-pro 两种模式均一次性实测通过
   build_eext.py                  # 确定性构建 .eext：读取扩展源码、校验清单/资源/入口，输出归档与 SHA256（--source/--out/--force/--json）
   install_eext.py                # 一键安装入口：构建校验 + 注册当前 Windows 用户协议 + 文件定位（--no-reveal/--skip-protocol/--json）
 dist/
-  boardbringup-entry_v1.5.0.eext # 已生成并校验的安装包（6 个成员、固定时间戳；install_eext 重建后 SHA256 不变）
+  boardbringup-entry_v2.0.0.eext # 已生成并校验的纯原生内置插件包（7 个成员、固定时间戳、零 Python 依赖）
 examples/
   boards/{BoardA_L3,BoardB_L4,BoardC_Refusal}/   # 脱敏原创 .eprj3 + .epcb2 + 原理图
   specs/{board_a_spec.yaml,board_b_spec.yaml}    # 上电阶段、器件、电源轨与容差规格
@@ -238,7 +241,7 @@ docs/
 - `server.py`：仅绑定 `127.0.0.1` 的标准库 loopback HTTP 服务与优雅停机，无外链、无动态 `innerHTML`。
 - `static/{index.html,app.css,app.js}`：中文三步向导（工程选择、SVG DFT 地图 + 5 门禁进度卡片、零 YAML Spec 表格编辑器与工作台预览）；Spec 编辑 350 ms 防抖 + 编辑序号防竞态，页面刷新经 `sessionStorage` 恢复会话。
 
-**`tests/`**：`unit/test_ir_normalize.py`（9 项）、`unit/test_dft_geometry_and_strategies.py`（43 项）、`unit/test_diagnosis_engine.py`（15 项）、`unit/test_spec_inference_and_confirmation.py`（25 项）、`contract/test_offline_readers.py`（18 项）、`contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 活跃会话探测）、`contract/test_llm_grounding_contract.py`（13 项）、`contract/test_verification_gates.py`（49 项）、`contract/test_dft_cli_and_write_adapter.py`（20 项）、`contract/test_workbench_and_phase3_cli.py`（17 项）、`contract/test_application_services.py`（36 项）、`contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`contract/test_eext_package.py`（12 项），合计 **330 项**。
+**`tests/`**：`unit/test_ir_normalize.py`（9 项）、`unit/test_dft_geometry_and_strategies.py`（43 项）、`unit/test_diagnosis_engine.py`（15 项）、`unit/test_spec_inference_and_confirmation.py`（25 项）、`contract/test_offline_readers.py`（18 项）、`contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 活跃会话探测）、`contract/test_llm_grounding_contract.py`（13 项）、`contract/test_verification_gates.py`（49 项）、`contract/test_dft_cli_and_write_adapter.py`（20 项）、`contract/test_workbench_and_phase3_cli.py`（17 项）、`contract/test_application_services.py`（36 项）、`contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`contract/test_eext_package.py`（16 项，覆盖 V2.0 打包与 `panel.html`/`guide.html` 严格 CSP、独立隔离的写入/撤销事务状态机场景 A/B1/B2、逐字段快照指纹防过期拦截、CSV 全局唯一编号、开源板信号网过滤、焊接防呆分类优先级与双路径离线导出严格 CSP），合计 **334 项**。
 
 ### 4.3 已实证的运行时事实
 
@@ -255,10 +258,10 @@ docs/
 | **坐标与单位契约** | `ir/normalize.py` | 几何入场统一换算为 mil（`mil`=1.0、`mm`=1000/25.4、`inch`=1000），坐标按笛卡尔 Y 轴朝上语义处理，旋转角不做换算；几何保留 4 位小数并将 `-0.0` 归一为 `0.0` | 在线/离线坐标一致性已验证到"同一 `CircuitIR` 语义"；离线样本暂无板级图元 |
 | **严格写入正例（去覆铜隔离副本）** | `dft/workflow.py` + `verification/gates.py` | 真实 `lceda-pro` 端到端 `dft apply`：strict `L3` 与 strict `L4` 均通过 `explicit_save`、`reopen_readback`、`ratline_zero`、`detailed_drc`、`testpoint_export` 五道门禁，`delivered=True`；源 SHA256 不变（0 diff）；重开 `inspect` 一致；`L4` 为单条短支路 + 原生 SMD `TEST` + `TopSilkscreen` 标签 | 正例运行在由官方 `eda.pcb_PrimitivePour.delete()` 派生的去覆铜临时副本上，**不等于满铺原始工程可直接写入** |
 | **满铺拒写反例** | `dft/planner.py` + `dft/geometry.py` | 真实满铺单板样本上，`dft plan --allow-levels L3,L4` 与 `dft apply --allow-levels L3,L4` 对全部 **13 个网络**拒写（`POUR_COLLISION`，退出码 `2`，`delivered=False`，0 个泄漏输出文件，源 SHA256 不变） | 拒写结论仅限该样本；不覆盖异网铜、禁布与板框越界的真实硬件样本 |
-| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests` 实测 **`Ran 330 tests`，`OK`**（退出码 `0`）；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js` 与 `node -c extensions/lceda-pro-entry/dist/index.js` 均通过（退出码 `0`）；`.epcb2` 原生字段离线解析已由 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程的网络 / 焊盘 / 走线离线核对；Phase 3 回归由 `tests/unit/test_diagnosis_engine.py` 与 `tests/contract/test_workbench_and_phase3_cli.py`（17 项，含 opt-in LLM 参数、工作台交互，以及 `run_demo` 单次合并 4 网拒写与快照复用契约）覆盖；V1.5 由 `tests/contract/test_application_services.py`（36 项）、`tests/unit/test_spec_inference_and_confirmation.py`（25 项）、`tests/contract/test_studio_server.py`（29 项，CLI 复用隔离、停机守卫与 HTTP/安全合约）、`tests/contract/test_lceda_cli_adapter.py`（44 项，含单文件 `.eprj2` 会话探测）与 `tests/contract/test_eext_package.py`（12 项）覆盖 | 仅 Python 标准库 `unittest`；UI V3 的键盘/画布行为由外部 Edge + Playwright 回归覆盖，不进入 `unittest` 统计；不含物理样板实测 |
+| **单元与契约测试** | `tests/` | `python -m unittest discover -s tests` 实测 **`Ran 334 tests`，`OK`**（退出码 `0`）；`node -c src/boardbringup/eda/bridge/read_board.js`、`node -c src/boardbringup/studio/static/app.js`、`node -c extensions/lceda-pro-entry/dist/index.js` 与 `panel.html`/`guide.html` 内联 `<script>` 语法检查均通过（退出码 `0`）；`.epcb2` 原生字段离线解析已由 `BoardA_L3` / `BoardB_L4` / `BoardC_Refusal` 三个真实工程的网络 / 焊盘 / 走线离线核对；Phase 3 回归由 `tests/unit/test_diagnosis_engine.py` 与 `tests/contract/test_workbench_and_phase3_cli.py`（17 项）覆盖；V1.5/V2.0 由 `tests/contract/test_application_services.py`（36 项）、`tests/unit/test_spec_inference_and_confirmation.py`（25 项）、`tests/contract/test_studio_server.py`（29 项）、`tests/contract/test_lceda_cli_adapter.py`（44 项）与 `tests/contract/test_eext_package.py`（16 项，覆盖独立隔离写入/撤销事务状态机场景 A/B1/B2、逐字段快照指纹防过期拦截、CSV 全局唯一编号、开源板信号网过滤、焊接防呆分类优先级与双路径离线导出严格 CSP）覆盖 | 仅 Python 标准库 `unittest` 与 Node 语法/合同检验；UI V3 与 V2.0 面板的键盘/画布/视觉行为由外部 Edge + Playwright 回归覆盖，不进入 `unittest` 统计；不含物理样板实测 |
 | **本地 Studio 活体冒烟** | `studio/server.py` + `studio/routes.py` + `application/` | 真机启动 `python -m boardbringup ui --no-browser --port 0`：完成 `auth/exchange` 一次性 token 交换、`BoardA_L3` 在线检查与 `L3` DFT 规划、自动推断并确认 Spec、导出离线 HTML 工作台与优雅停机；全程源工程 SHA256 零变动 | 单机单用户、仅 `127.0.0.1`；未覆盖多人并发与公网暴露 |
 | **隔离工作台预览** | `studio/routes.py` + `studio/security.py` | 一次性 `preview-ticket`（60 s TTL、单次消费）换取 `/preview/<ticket>`；响应独立使用 `sandbox allow-scripts` CSP，内联样式/脚本可运行，且预览不携带 `X-Studio-Token`；`contract/test_studio_server.py` 覆盖无 token 拒绝与 ticket 消费 | 预览与 Studio 同源部署；未覆盖跨用户/跨主机场景 |
-| **Entrance 插件确定性打包与协议唤起** | `studio/launcher.py` + `scripts/build_eext.py` + `scripts/install_eext.py` | 两次构建字节一致（固定 2026-01-01 时间戳、按名排序、6 个成员）；`install_eext.py --no-reveal --json` 实测退出码 `0`，输出产物路径、SHA256 与 `protocol_registered=true`，仅写当前用户 HKCU；`boardbringup launch --uri ... --dry-run --json` 实测 `cold_dry_run` + `uri_valid=true`，退出码 `0` | 仅 Windows 注册协议；EDA 客户端内菜单呈现需人工加载扩展确认 |
+| **V2.0 原生内置 `.eext` 插件与 8 轮 Codex 互审真机复验** | `extensions/lceda-pro-entry/` + `studio/launcher.py` + `scripts/build_eext.py` | `dist/boardbringup-entry_v2.0.0.eext`（7 成员、固定 2026-01-01 时间戳、SHA256 `a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`）两次构建及与 `launcher.py` `_BUNDLED_EXTENSION` 字节 100% 一致；完成 8 轮 Codex 独立只读交叉审查（终审 0 严重 / 0 一般 / 0 建议，前端/引擎/综合易用性 9/10）；在真实 `lceda-pro`（4.1.100）三板复验中：`BoardA_L3`（L3）与 `BoardB_L4`（L4 短支路+丝印）均通过 4 道原地 Fail-Closed 门禁（`created_readback` / `ratline_zero` / `detailed_drc` / `testpoint_export`）、过期快照全几何指纹 Fail-Closed 拦截、精确 ID 独立命令组撤销（零全局误撤、不伤用户编辑）与保存关闭重开持久化回读；`BoardC_Refusal` 4/4 安全拒写；三板源工程 SHA256 零变动、残留 headless 会话为 0；Playwright Edge 端到端实测 0 报错且多轮界面截图逐张目检通过 | 扩展在真实桌面嘉立创 EDA 专业版中的菜单与浮窗呈现仍需按「设置 → 扩展 → 扩展管理器 → 加载扩展」人工加载确认；原地补点不强制覆写原文件，需严格独立副本 5 门禁时请使用高级 CLI/Studio 模式 |
 | **当前 EDA 工程只读导入** | `eda/lceda_cli.py`（`list_user_sessions`）+ `studio/state.py` | 仅读取 `lceda-pro session list` 中 `status=alive`、`origin=user` 的活跃 GUI 会话路径，登记为只读授权后在独立副本上分析；界面只显示父目录名/工程名摘要 | 依赖官方 CLI 会话可见性；不接管、不关闭也不写入 GUI 会话 |
 | **本地单文件活跃会话识别** | `eda/lceda_cli.py`（`_local_session_project`）+ `eda/bridge/probe_user_project.js` + `studio/state.py` | 会话无本地路径时只读探测 `getCurrentProjectInfo().name`；对无扩展名工程名追加 `.eprj3` / `.eprj2` 后缀探针，命中本机工作区单文件工程即按本地会话导入，不再误判云端；严格符号链接校验且 `is_relative_to(team_root)` 防越界，源工程 SHA256 零变动；`test_lceda_cli_adapter.py::test_list_user_sessions_probes_a_pathless_single_file_eprj2` 覆盖 | 依赖官方会话 API 与本机工作区布局；纯云端工程仍需先导出/另存 |
 | **Studio UI V3 三标签工作台** | `studio/static/{index.html,app.css,app.js}` | 紧凑吸顶壳 `.chrome-top`；WAI-ARIA `tab`/`tabpanel` 三标签（工程与体检 / DFT 画布与交付 / 规格与排障），`aria-selected` + `tabindex` 同步，左右键 / Home / End 导航，`hidden="until-found"` 与 `beforematch` 延迟渲染 | 仅桌面浏览器；未覆盖移动端与触控手势 |
@@ -327,7 +330,7 @@ docs/
 | `BoardA_L3` 5 道 Fail-Closed 门禁交付 | 通过，`delivered=True`，源工程 SHA256 零变动 |
 | 离线 HTML 沙盒预览 | 通过，预览独立 CSP 生效且不携带宿主 token |
 
-> 口径：上述回归在真实 Edge（Playwright 驱动）内核实测，浏览器侧 `CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`，全程源工程 SHA256 零变动。该回归为外部浏览器验证，不计入 `unittest` 的 330 项统计。
+> 口径：上述回归在真实 Edge（Playwright 驱动）内核实测，浏览器侧 `CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`，全程源工程 SHA256 零变动。该回归为外部浏览器验证，不计入 `unittest` 的 334 项统计。
 
 ### 4.7 界面与演示预览（截图与视频槽位）
 
@@ -335,7 +338,7 @@ docs/
 
 | 编号 | 目标路径 / 位置 | 画面要点 | 当前状态 |
 | --- | --- | --- | --- |
-| 01 | `docs/demo/images/01_eda_eext_menu.png` | 嘉立创 EDA 专业版顶部 `BoardBringup` 菜单五项入口 | 待采集 |
+| 01 | `docs/demo/images/01_eda_eext_menu.png` | 嘉立创 EDA 专业版顶部 `BoardBringup` 菜单六项入口 | 待采集 |
 | 02 | `docs/demo/images/02_studio_inspect_and_sessions.png` | Studio 标签 1 只读体检与 `lceda-pro` 状态 | 待采集 |
 | 03 | `docs/demo/images/03_studio_dft_canvas.png` | Studio 标签 2 交互式 CAD 画布与 5 图层开关 | 待采集 |
 | 04 | `docs/demo/images/04_dft_gates_and_refusal.png` | 5 道 Fail-Closed 门禁全绿与 `BoardC_Refusal` 中文拒写原因 | 待采集 |
@@ -411,66 +414,66 @@ docs/
 
 ---
 
-## 7. 嘉立创 EDA 专业版 `.eext` 入口插件
+## 7. 嘉立创 EDA 专业版 `.eext` 原生内置插件（V2.0 · 推荐日常用法）
 
-V1.5 提供一个**零管理员权限**的嘉立创 EDA 专业版入口插件：加载后可在 `home` / `schematic` / `pcb` 顶部菜单直接进入 BoardBringup；菜单点击通过当前 Windows 用户注册的 `boardbringup://launch` 协议唤起本地 Studio，已有实例运行时复用同一实例。插件只负责入口、唤起与离线指引，不读取、不修改嘉立创 EDA 的 IndexedDB，也不改动任何工程文件。
+V2.0 将新手向 4 步进度向导、DFT 规划引擎、红/黑表笔画布高亮定位、精确 ID 独立 `CommandGroup` 事务 + 4 道原地门禁严格回滚重读核验，以及易焊反元件「焊接防呆清单」（`soldering_watchlist`）、断电防冒烟安全锁与上下游拓扑芯片级排障工作台完整内嵌进单个 `.eext` 扩展：**普通用户无需安装 Python、无需跳出外部浏览器网页，加载 1 个 `.eext` 即可全程在嘉立创 EDA 专业版内部完成全部操作**。插件经过 **8 轮自研升级与本机 Codex 独立只读交叉审查**（终审 0 严重 / 0 一般 / 0 建议，前端/引擎/综合易用性 9/10），不读写嘉立创 EDA IndexedDB；高级「高级：外部独立副本工具（可选）」菜单仍完整保留供需要独立副本 5 门禁时使用。
 
-### 7.1 包结构与职责
+### 7.1 包结构与顶部 6 项菜单
 
 | 路径 | 职责 |
 | --- | --- |
-| `extensions/lceda-pro-entry/extension.json` | 插件清单：`name=boardbringup-entry`、`version=1.5.0`、`engines.eda >= 3.2.0`、`uuid`，以及 `home` / `schematic` / `pcb` 三处顶部菜单与 `registerFn` 映射 |
-| `extensions/lceda-pro-entry/dist/index.js` | 入口逻辑：`activate` 与 `openStudio` / `openDft` / `openWorkbench` / `openGuide` / `about`；只拼接经清洗的 `boardbringup://launch?v=1&action=...`（工程名/`uuid` 仅作显示提示），不含网络端点、凭证或本机绝对路径；唤起失败回退离线指引 |
-| `extensions/lceda-pro-entry/iframe/guide.html` | 离线安装与使用指引：CSP `connect-src 'none'`，无 `fetch` / `XHR` / `/api/`，提供协议唤起按钮与备用唤起 |
+| `extensions/lceda-pro-entry/extension.json` | 插件清单：`name=boardbringup-entry`、`version=2.0.0`、`engines.eda >= 3.2.0`、`uuid`，以及 `home` / `schematic` / `pcb` 三处顶部 6 项菜单 |
+| `extensions/lceda-pro-entry/dist/index.js` | 纯 JS 内嵌核心与 RPC 宿主：提供 `openPanel` / `openDft` / `openWorkbench` / `openGuide` / `openStudio` / `about`，实现保守几何 `L0/L1/L3/L4`、开源板信号网过滤、全几何字段快照指纹防过期、红/黑表笔（含地线）画布定位、精确 ID 独立命令组写入/撤销（零全局误撤）+ 4 道原地 Fail-Closed 门禁与严格回滚重读核验、RFC4180 CSV 全局唯一匹配、零 YAML 电源轨推断、易焊反元件 `soldering_watchlist` 分类与电源上下游拓扑芯片位号级修板建议；不含网络端点、凭证或本机绝对路径 |
+| `extensions/lceda-pro-entry/iframe/panel.html` | 嘉立创 EDA 原生内嵌新手助手工作台（4 步进度向导 +「万用表速查」、内联 SVG 万用表档位示意、「显示 OL / 没响」快捷录入、焊接防呆清单、多地线内联引导卡、负电压表笔接反提醒、纯本地演示预览模式、宿主/演示双路径严格 CSP 离线导出），`default-src 'none'` + `connect-src 'none'`，无外链、无动态 `innerHTML`，支持 `rpcCall` 与 `pub/sub` 双通道自动兼容 |
+| `extensions/lceda-pro-entry/iframe/guide.html` | 30 秒新手图解教程与高级外部独立副本回退入口（严格 CSP `default-src 'none'` + `connect-src 'none'`，无 `fetch` / `XHR` / `/api/`） |
 | `extensions/lceda-pro-entry/images/logo.png` | 插件 Logo（PNG，PNG 魔数在校验中强制） |
-| `extensions/lceda-pro-entry/locales/` | `zh-Hans.json` / `en.json` 中英文文案 |
-| `src/boardbringup/studio/launcher.py` | 扩展源码收集、清单/资源/入口安全校验、固定时间戳确定性打包与读回复核；`boardbringup://` 严格解析；已运行 Studio 的认证探测与单实例复用；HKCU 协议注册/回读/卸载 |
+| `extensions/lceda-pro-entry/locales/` | `zh-Hans.json` / `en.json` 中英文文案（与 `extension.json` 菜单键 100% 对齐） |
+| `src/boardbringup/studio/launcher.py` | 扩展源码收集、清单/资源/入口安全校验、固定时间戳确定性打包与读回复核（内嵌 `_BUNDLED_EXTENSION` 与 `dist/boardbringup-entry_v2.0.0.eext` 字节一致）；`boardbringup://` 严格解析与 HKCU 协议注册（高级外部副本工具用） |
 | `scripts/build_eext.py` | 确定性构建 CLI：`--source` / `--out` / `--force` / `--json`，输出归档路径、SHA256 与成员清单 |
-| `scripts/install_eext.py` | 一键安装 CLI：构建校验 + 注册当前用户协议 + 文件定位；`--no-reveal` / `--out` / `--skip-protocol` / `--json` |
-| `安装EDA插件.bat` | Windows 双击入口：自动选择可用 Python 3.11+，调用 `scripts/install_eext.py`，失败时保留错误信息，末尾给出加载路径提示 |
-| `boardbringup install-eext` | CLI 形式的一键安装（与脚本共用同一 `launcher.install_eext` 实现） |
-| `boardbringup launch` | 协议唤起 CLI：`--uri` 必填，`--dry-run` 仅校验/探测不打开浏览器，`--json` 输出结构化结果 |
+| `scripts/install_eext.py` | 一键构建与高级协议配置 CLI：构建校验 + 可选注册当前用户协议 + 文件定位 |
+| `安装EDA插件.bat` | Windows 双击构建与定位脚本（如需直接安装现成包，也可直接选用 `dist/boardbringup-entry_v2.0.0.eext`） |
+
+**顶部 `BoardBringup` 菜单 6 项（与 `extension.json` 逐字对齐）**：
+
+1. `打开新手助手（打板前 / 焊接通电）`（`openPanel`）
+2. `① 还没打板 · 自动加万用表测点`（`openDft`）
+3. `② 板子回来了 · 防冒烟通电排障`（`openWorkbench`）
+4. `30 秒新手教程`（`openGuide`）
+5. `高级：外部独立副本工具（可选）`（`openStudio`）
+6. `关于 BoardBringup`（`about`）
+
+**V2.0 新手极简体验与底层安全亮点（8 轮 Codex 互审落地）**：
+
+- **新手友好交互**：4 步进度向导与「万用表速查」、红/黑表笔（含地线）画布一键高亮、「显示 OL / 没响」快捷录入、内联 SVG 万用表档位示意、易焊反元件「焊接防呆清单」（`soldering_watchlist`）、电源上下游拓扑点名具体芯片位号修板建议、多地线内联引导卡、负电压表笔接反提醒、纯本地演示预览模式（无需打开 PCB 也能完整体验）。
+- **底层安全与事务门禁**：精确 ID 独立命令组撤销（零全局误撤，绝不误伤用户后续手动编辑）、全几何字段快照指纹防过期（画布变更后旧计划 Fail-Closed 拦截）、RFC4180 CSV 全局唯一匹配（跨页/全局唯一编号）、严格回滚重读核验（门禁失败删除后复读确认零残留）与宿主/演示双路径离线导出严格 CSP（`default-src 'none'` + `connect-src 'none'`）。
 
 ### 7.2 确定性打包
 
 ```powershell
 # 仅构建并校验归档（不注册协议、不弹资源管理器）
-python scripts/build_eext.py --json
+python scripts/build_eext.py --force --json
 
-# 构建 + 校验 + 注册当前 Windows 用户协议（不自动打开文件定位）
+# 构建 + 校验 + 注册当前 Windows 用户高级外部 Studio 协议（不自动打开文件定位）
 python scripts/install_eext.py --no-reveal --json
 
 # 与上面等价的内置 CLI 形态
 python -m boardbringup install-eext --no-reveal --json
 ```
 
-- 输出固定为 `dist/boardbringup-entry_v1.5.0.eext`；成员为 `dist/index.js`、`extension.json`、`iframe/guide.html`、`images/logo.png`、`locales/en.json`、`locales/zh-Hans.json` 共 **6 项**。
+- 输出固定为 `dist/boardbringup-entry_v2.0.0.eext`（最终 SHA256：`a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`，与 `src/boardbringup/studio/launcher.py` 中 `_BUNDLED_EXTENSION` 字节 100% 一致）；成员为 `dist/index.js`、`extension.json`、`iframe/guide.html`、`iframe/panel.html`、`images/logo.png`、`locales/en.json`、`locales/zh-Hans.json` 共 **7 项**。
 - 归档使用固定时间戳 `2026-01-01`、按成员名排序、统一权限位，因此同一源码两次构建**字节一致**；构建后立即做 ZIP 完整性、成员集合与逐字节读回复核，任一不符即失败。
 - 目标已存在时 `build_eext.py` 默认拒绝覆盖（`--force` 才替换）；`install_eext.py` / `install-eext` 内部使用受控覆盖以支持重复安装。
 - 源码缺失或不合规（缺清单字段、Logo 非 PNG、资源路径逃逸、入口含网络/凭证/盘符路径、菜单元函数未定义、BAT 含 BOM 或裸 LF）一律拒绝打包。
 
-### 7.3 一键安装（零管理员权限）
+### 7.3 在嘉立创 EDA 专业版加载与使用（2 步即用，零 Python 依赖）
 
-双击根目录 [`安装EDA插件.bat`](安装EDA插件.bat)，或在仓库根目录运行：
+1. **加载扩展**：打开嘉立创 EDA 专业版，依次进入 **设置 → 扩展 → 扩展管理器 → 加载扩展**，直接选择仓库内预构建的 [`dist/boardbringup-entry_v2.0.0.eext`](dist/boardbringup-entry_v2.0.0.eext)（开发者改源码后可运行 `python scripts/build_eext.py --force --json` 重建）；
+2. **软件内直接使用**：打开任意 PCB 后，点击顶部菜单 **BoardBringup → 打开新手助手（打板前 / 焊接通电）**（或直接点「① 还没打板 · 自动加万用表测点」/「② 板子回来了 · 防冒烟通电排障」/「30 秒新手教程」）：
+   - 面板按 4 步进度向导自动扫描当前画布（支持纯本地演示预览模式），点击红/黑表笔（含地线）一键高亮按钮即可直接在 EDA 画布选中并居中缩放；
+   - 点击「执行补点并过 4 道门禁」在精确 ID 独立 `CommandGroup` 事务内写入（先校全几何字段快照指纹防过期），任一门禁不过自动回滚并重读核验零残留，全部通过后不强制覆写磁盘原文件，随时可点击撤销仅按精确 ID 移除本次新增图元，零全局误撤；
+   - 切换到「② 板子回来了 · 防冒烟通电排障」即可先核对易焊反元件「焊接防呆清单」（`soldering_watchlist`）、参照内联 SVG 万用表档位示意执行断电防冒烟安全锁（支持「显示 OL / 没响」快捷录入与多地线内联引导）、录入电压后获得带具体芯片位号的上下游电源拓扑修板建议（含负电压表笔接反提醒），并可导出严格 CSP 单文件离线 HTML 带去实验台。
 
-```powershell
-python scripts/install_eext.py
-```
-
-安装器会：
-
-1. 读取 `extensions/lceda-pro-entry/` 并确定性构建、校验 `.eext`，输出到 `dist/boardbringup-entry_v1.5.0.eext`；
-2. 仅写入当前 Windows 用户注册表 `HKEY_CURRENT_USER\Software\Classes\boardbringup`，注册 `boardbringup://`（**无需管理员权限**）；命令指向当前 Python 环境（存在 `pythonw.exe` 时优先使用，避免控制台窗口）；
-3. 不修改嘉立创 EDA 的 IndexedDB、安装目录或工程文件；已在运行的 Studio 通过本地运行时状态文件 + 认证探测复用，不重复拉起进程；
-4. 安装后再次双击或点击插件菜单只会打开/复用现有 Studio。
-
-### 7.4 在嘉立创 EDA 专业版加载（3 步）
-
-1. **生成并安装**：双击 `安装EDA插件.bat`（或运行 `python scripts/install_eext.py`），确认终端输出 `.eext` 路径与 SHA256，并显示已注册当前用户协议；
-2. **加载扩展**：打开嘉立创 EDA 专业版，依次进入 **设置 → 扩展 → 扩展管理器 → 加载扩展**，选择 `dist/boardbringup-entry_v1.5.0.eext`；
-3. **使用入口**：回到 `home` / `schematic` / `pcb` 页面，顶部菜单出现 **BoardBringup**，可选择「打开 Studio」「投板前 DFT」「回板排障工作台」「安装与使用指引」「关于 BoardBringup」。
-
-> 实测口径：归档构建/校验、协议注册、`launch --dry-run` 与单实例复用均已实测通过；扩展在 EDA 客户端内的实际菜单呈现需按上述步骤人工加载确认，本仓库不声称已自动完成该人工步骤。
+> 实测口径：归档确定性构建/校验（SHA256 与 `_BUNDLED_EXTENSION` 字节一致）、8 轮 Codex 独立只读交叉审查（终审 0 严重 / 0 一般 / 0 建议）、`test_eext_package.py` 16 项纯 Node/打包安全合同回归、Playwright Edge 端到端视觉与交互实测（0 报错），以及真实 `lceda-pro` 三块原创板（`BoardA_L3`/`BoardB_L4`/`BoardC_Refusal`）端到端扫描/定位/4 门禁写入/过期拦截/精确 ID 撤销/保存重开持久化/三态诊断均已实测通过；扩展菜单与内嵌浮窗在桌面端嘉立创 EDA 客户端内的点击加载仍需按上述步骤人工确认，本仓库不声称已自动完成该人工步骤。
 
 ---
 
@@ -492,10 +495,10 @@ python scripts/install_eext.py
 | --- | --- | --- |
 | 前端脚本语法 | `node -c src/boardbringup/studio/static/app.js` | 退出码 `0` |
 | 插件入口语法 | `node -c extensions/lceda-pro-entry/dist/index.js` | 退出码 `0` |
-| 全量单元与契约测试 | `python -m unittest discover -s tests` | **`Ran 330 tests`，`OK`**，退出码 `0`；含 `test_studio_server.py` 29 项（CLI 复用隔离、停机守卫与 HTTP/安全合约）与 `test_lceda_cli_adapter.py` 44 项（含单文件 `.eprj2` 会话探测与 DRC 矛盾态拦截） |
+| 全量单元与契约测试 | `python -m unittest discover -s tests` | **`Ran 334 tests`，`OK`**，退出码 `0`；含 `test_eext_package.py` **16 项**（独立隔离的写入/撤销事务状态机场景 A/B1/B2、逐字段快照指纹防过期拦截、CSV 全局唯一编号、开源板信号网过滤、焊接防呆分类优先级与双路径离线导出严格 CSP）、`test_studio_server.py` 29 项与 `test_lceda_cli_adapter.py` 44 项 |
 | 本地单文件 `.eprj2` 会话探测 | `python -m unittest tests.contract.test_lceda_cli_adapter` | **`Ran 44 tests`，`OK`**；`test_list_user_sessions_probes_a_pathless_single_file_eprj2` 通过，后缀探针命中本地单文件工程且不误判云端 |
 | Studio CLI 复用隔离与安全合约 | `python -m unittest tests.contract.test_studio_server` | **`Ran 29 tests`，`OK`**；含单实例复用不覆盖运行时、停机 `STALE_PLAN` 守卫、Host/Origin/token 拒绝、静态白名单与 request 上限 |
-| 插件构建与用户级安装 | `python scripts/install_eext.py --no-reveal --json` | 退出码 `0`；输出 `dist/boardbringup-entry_v1.5.0.eext`、SHA256、6 个成员、`protocol_registered=true`；重复构建 SHA256 不变 |
+| V2.0 原生插件确定性构建、8 轮 Codex 互审与真机三板复验 | `python scripts/build_eext.py --force --json` + `lceda-pro invoke` + Playwright Edge | 退出码 `0`；输出 `dist/boardbringup-entry_v2.0.0.eext`（7 成员、固定时间戳、SHA256 `a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`，与 `launcher.py` `_BUNDLED_EXTENSION` 字节一致）；8 轮 Codex 独立只读交叉审查终审通过（0 严重 / 0 一般 / 0 建议，易用性全维 9/10）；三块原创板（`BoardA_L3`/`BoardB_L4`/`BoardC_Refusal`）端到端复验通过 4 门禁原子补点、过期指纹拦截、精确 ID 独立命令组撤销与保存重开持久化，源工程 SHA256 零变动、0 残留 headless 会话；Playwright Edge 视觉与交互实测 0 报错 |
 | 协议唤起校验 | `python -m boardbringup launch --uri "boardbringup://launch?v=1&action=open" --dry-run --json` | 退出码 `0`；`mode=cold_dry_run`、`uri_valid=true`，未打开浏览器、未启动新实例 |
 | 真实 Edge + Playwright 端到端闭环 | 启动 `python -m boardbringup ui --no-browser --port 0` 后由 Edge 驱动 | V3 实测通过：键盘标签切换、画布滚轮缩放、图层开关、决策筛选、离线/自动模式 `BoardC_Refusal` 拒写、`BoardA_L3` **5 道门禁**交付与离线 HTML 沙盒预览；**`CONSOLE_ERRORS=[]`、`PAGE_ERRORS=[]`、`HTTP_ERRORS=[]`**，全程源工程 **SHA256 零变动** |
 
@@ -509,9 +512,9 @@ python scripts/install_eext.py
 | --- | --- | --- | --- |
 | **Phase 0** | 官方 CLI 能力摸底与立项冻结 | 6 项冒烟实测记录、运行时特征与覆铜策略定案、架构定稿 | ✅ **已过关**：6/6 `PASS`、无头 10/10、源文件零改动 |
 | **Phase 1** | 只读底座与 `CircuitIR` 骨架 | `ir/`、`eda/ports.py`、`lceda_cli.py` 与固定桥接、`eda/offline/` 两种格式读取、六个端口契约骨架 | ✅ **已验收**：双模式确定性快照、源 SHA256 零改动、Fail-Closed 翻译契约成立 |
-| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已验收**：指标 ① ② ③ 已在原始 A/B/C `.eprj3` 工程上实证，当前全量 330 项测试通过、`node -c` 通过，并完成 Codex 交叉审查加固 |
+| **Phase 2** | DFT 规划、受控 `L0/L1/L3/L4` 写入引擎、原生桥接与 5 道 Fail-Closed 门禁 + Codex 交叉审查加固 | `dft/` 几何/策略/规划/事务、`eda/` 写入与回读、`verification/gates.py`、`dft plan` / `dft apply` | ✅ **已验收**：指标 ① ② ③ 已在原始 A/B/C `.eprj3` 工程上实证，当前全量 334 项测试通过、`node -c` 通过，并完成 Codex 交叉审查加固 |
 | **Phase 3** | 表驱动诊断、LLM 下一步测量 Grounding 与离线交互式上电工作台 | `diagnosis/` 规则引擎与五类模板、`llm/` Grounding 接入、离线工作台、演示材料 | 核心软件闭环与多工况仿真回归已验证；真实硬件样板实测与演示视频仍待完成 |
-| **V1.5** | 开箱即点本地 Web Studio、零手写 YAML Spec 推断、嘉立创 EDA 专业版 `.eext` 入口插件与 Studio UI V3 工作台 | `application/` 共享服务与路径授权、`studio/` loopback 服务与三标签工作台、`diagnosis/spec_document.py` + `inference.py`、`ui` / `install-eext` / `launch` 子命令、双击启动器与插件安装器、`extensions/lceda-pro-entry/` 与 `dist/boardbringup-entry_v1.5.0.eext` | ✅ **软件闭环已验收**：330 项测试通过、三处 `node -c` 通过；Studio UI V3 三标签工作台、交互式 CAD 画布、决策筛选/预设与 Edge（Playwright）端到端回归通过；真机 `ui --no-browser --port 0` 完成 token 交换 / 在线检查 / L3 规划 / Spec 推断确认 / 工作台导出 / 优雅停机，源 SHA256 零变动；`.eext` 构建校验、HKCU 协议注册与 `launch --dry-run` 实测通过；真实硬件与视频仍按 ④⑤ 口径为 `进行中` |
+| **V1.5 / V2.0** | 独立副本本地 Web Studio（V1.5）+ 零 Python 依赖的嘉立创 EDA 原生内置 `.eext` 新手助手（V2.0） | `application/`、`studio/`、`extensions/lceda-pro-entry/`（`dist/index.js` + `iframe/panel.html` + `iframe/guide.html`）与 `dist/boardbringup-entry_v2.0.0.eext` | ✅ **软件闭环与 8 轮 Codex 互审已放行**：334 项测试通过、三处 `node -c` 及内联脚本语法检查通过；V2.0 原生内置 `.eext`（SHA256 `a94ae064c06c5d3ccce3aa4df93209d33df4767b670af7c70eaf98525281cbe0`，与 `_BUNDLED_EXTENSION` 字节一致）完成 8 轮 Codex 独立只读交叉审查（0 严重 / 0 一般 / 0 建议，全维 9/10）及三块原创板真机复验（4 门禁、指纹防过期、精确 ID 独立撤销、保存重开持久化）；V1.5 独立副本 Studio UI V3 与 Edge（Playwright）端到端回归通过；源工程 SHA256 零变动；真实硬件与视频仍按 ④⑤ 口径为 `进行中` |
 
 > 路线图随实测结果调整；任何阶段的完成状态以证据为准，不以计划为准。
 
@@ -538,8 +541,9 @@ node -c src/boardbringup/eda/bridge/read_board.js
 node -c src/boardbringup/studio/static/app.js
 node -c extensions/lceda-pro-entry/dist/index.js
 
-# 3) 单元与契约测试（实测：Ran 330 tests ... OK，退出码 0）
+# 3) 单元与契约测试（实测：Ran 334 tests ... OK，退出码 0）
 python -m unittest discover -s tests
+python -m unittest tests.contract.test_eext_package -v           # 16 项：V2.0 打包安全、严格 CSP、独立命令组事务 A/B1/B2、指纹防过期、CSV 唯一编号、信号网过滤与焊接防呆回归
 python -m unittest tests.contract.test_studio_server -v          # 29 项：CLI 复用隔离、停机守卫与 HTTP/安全合约
 python -m unittest tests.contract.test_lceda_cli_adapter -v      # 44 项：含单文件 .eprj2 会话探测与 DRC 矛盾态拦截
 
