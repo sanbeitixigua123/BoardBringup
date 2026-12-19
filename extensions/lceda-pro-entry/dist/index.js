@@ -600,11 +600,11 @@ var edaEsbuildExportName = (function () {
     return makeIndex(obstacles, reservedTpCount);
   }
 
-  var REGULATOR_VALUE_RE = /(?:LDO|DCDC|DC-DC|BUCK|BOOST|REGULATOR|1117|AMS1117|LM1117|ME6211|ME6217|XC6206|RT9013|RT9193|HT7333|HT7533|AP2112|TPS54\d*|TPS62\d*|TPS63\d*|TPS7\d*|MP1584|MP2315|MP2359|MP1482|LM2596|LM2576|LM78\d+|LM79\d+|7805|7812|SY80\d+|SY81\d+|SY82\d+|SY83\d+|ETA34\d+|MT3608|XL4015|XL6009|SGM2019|SGM2036|LP5907|MIC5219|MCP1700|MCP1825|PW5100|PW2162|TLV755|TLV1117|SPX3819|BL8530|JW50\d+|RY83\d+)/i;
-  var MCU_NON_REG_RE = /(?:STM32|ESP32|ESP8266|RP2040|CH32|GD32|NRF52|ATMEGA|ATTINY|PIC\d|MSP430|SAMD|LPC\d|FPGA|CPLD|MCU|CH340|CP210|FT232|FT2232|PL2303|W5500|LAN8720|MPU6050|BMP280|BME280|INA219|ADS1115|OLED|FLASH|W25Q|EEPROM|24C\d|SDCARD|MAX485|MAX3232)/i;
-  var CONNECTOR_VALUE_RE = /(?:USB|TYPE[-_ ]?C|TYPEC|MICRO[-_ ]?USB|MINI[-_ ]?USB|USBC|DC[-_ ]?JACK|DC005|XT30|XT60|BARREL)/i;
-  var DIODE_VALUE_RE = /(?:DIODE|SCHOTTKY|ZENER|LED|1N4148|1N400\d|1N5819|SS14|SS24|SS34|SS54|B5819|BAT54|SMBJ|SMAJ|PESD|USBLC6|WS2812|SK6812|SK6805|APA102|MBR\d|B340|S1M)/i;
-  var POLAR_CAP_RE = /(?:TANT|TANTALUM|ELECTRO|ELEC|ALUM|CAP[-_ ]?POL|CPOL|CAPAE|ECAP|CASE[-_ ]?[ABCD]|RADIAL|POLAR|D\d+(?:\.\d+)?X\d+|电解|钽)/i;
+  var REGULATOR_VALUE_RE = /(?:LDO|DCDC|DC-DC|BUCK|BOOST|REGULATOR|1117|AMS1117|LM1117|ME6206|ME6211|ME6214|ME6217|XC6206|HE9073|RT9013|RT9193|HT7333|HT7533|AP2112|TP4056|TP4057|TC4056|LGS4056|ETA6003|ETA9740|IP5306|TPS54\d*|TPS62\d*|TPS63\d*|TPS7\d*|MP1584|MP2315|MP2359|MP1482|LM2596|LM2576|LM78\d+|LM79\d+|7805|7812|SY80\d+|SY81\d+|SY82\d+|SY83\d+|ETA34\d+|MT3608|MT2492|XL1509|XL4015|XL6009|SGM2019|SGM2036|LP5907|MIC5219|MCP1700|MCP1825|PW5100|PW2162|TLV755|TLV1117|SPX3819|BL8530|JW50\d+|RY83\d+)/i;
+  var MCU_NON_REG_RE = /(?:STM32|ESP32|ESP8266|RP2040|CH32|GD32|NRF52|ATMEGA|ATTINY|PIC\d|MSP430|SAMD|LPC\d|FPGA|CPLD|MCU|CH340|CP210|FT232|FT2232|PL2303|W5500|LAN8720|MPU6050|BMP280|BME280|SHT3\d|SHT4\d|INA219|ADS1115|OLED|FLASH|W25Q|EEPROM|24C\d|SDCARD|MAX485|MAX3232)/i;
+  var CONNECTOR_VALUE_RE = /(?:USB|TYPE[-_ ]?C|TYPEC|MICRO[-_ ]?USB|MINI[-_ ]?USB|USBC|DC[-_ ]?(?:JACK|IN|POWER)|DC005|PJ-?002|XT30|XT60|BARREL|PH2\.0|XH2\.54|JST[-_ ]?(?:PH|XH|SH|GH)|BATT?[-_ ]?CONN|电源插座)/i;
+  var DIODE_VALUE_RE = /(?:DIODE|SCHOTTKY|ZENER|LED|1N4148|1N400\d|1N5819|SS14|SS24|SS34|SS54|B5819|BAT54|SMBJ|SMAJ|PESD|USBLC6|WS2812|SK6812|SK6805|APA102|MBR\d|B340|S1M|AO340\d|SI230\d)/i;
+  var POLAR_CAP_RE = /(?:TANT|TANTALUM|ELECTRO|ELEC|ALUM|CAP[-_ ]?POL|CPOL|CAPAE|ECAP|CAP-TH_BD|CASE[-_ ]?[ABCD]|RADIAL|POLAR|D\d+(?:\.\d+)?X\d+|电解|钽)/i;
   var FINE_PITCH_RE = /(?:QFN|LQFP|TQFP|BGA|TSSOP|MSOP|DFN|WSON|ESP32|STM32|RP2040|CH32|GD32|NRF52)/i;
   var IC_PACKAGE_RE = /(?:^|[^A-Z0-9])(?:SOIC|SOP|SSOP|TSSOP|MSOP|QFN|LQFP|TQFP|BGA|SOT|DFN|WSON|DIP|TO-\d+|QFP)\d*(?:$|[^A-Z])/i;
   var NON_POWER_SIGNAL_RE = /^(?:SDA\d*|SCL\d*|TXD?\d*|RXD?\d*|UART\d*|USART\d*|SPI\d*|QSPI\d*|I2C\d*|I2S\d*|MOSI\d*|MISO\d*|S?CLK\d*|MCLK\d*|BCLK\d*|LRCLK\d*|SWD\d*|SWDIO\d*|SWCLK\d*|JTAG\d*|TMS\d*|TCK\d*|TDI\d*|TDO\d*|PWM\d*|TIM\d*|CH\d+|GPIO\d*|P[A-K]\d+|IO\d+|ADC\d*|DAC\d*|AIN\d*|AOUT\d*|INT\d*|IRQ\d*|RST\d*|RESET\d*|NRST\d*|EN\d*|ENABLE\d*|CE\d*|CS\d*|NSS\d*|KEY\d*|BTN\d*|CAN\d*|LIN\d*|ETH\d*|RMII\d*|MII\d*|FB\d*|COMP\d*|BOOT\d*|CC[12]|SBU[12]|DP\d*|DM\d*|D[+-]|DETECT\d*|SENSE\d*|DET\d*|STAT\d*|CHG\d*|PG\d*|PGOOD\d*)$/;
@@ -665,7 +665,13 @@ var edaEsbuildExportName = (function () {
       if (v !== null) return v;
     }
     var compact = /^(?:VIN|VOUT|VBUS|VBAT|USB|SYS|VCC|VDD|PWR|DC|P|V)(\d+(?:\.\d+)?V\d*)$/.exec(upper);
-    return compact ? parseNominalVoltage(compact[1]) : null;
+    if (compact) return parseNominalVoltage(compact[1]);
+    var vPrefix = /^V(\d+(?:\.\d+)?)(?:$|[_-](?:IN|OUT|F|BUS|SYS|PWR|MAIN|ISO|RAW|BAT|DC|REG)$)/.exec(upper);
+    if (vPrefix) {
+      var vp = Number(vPrefix[1]);
+      if (vp > 0 && vp <= 60) return vp;
+    }
+    return null;
   }
 
   function isGroundName(name) {
@@ -681,7 +687,11 @@ var edaEsbuildExportName = (function () {
     var segs = upper.split(/[^A-Z0-9+]+/).filter(Boolean);
     if (!segs.length) return false;
     if (segs.length >= 2 && SIGNAL_SUFFIX_RE.test(segs[segs.length - 1])) return true;
-    if (/^(?:VIN|VOUT|VCC|VDD|AVDD|DVDD|VBUS|VBAT|VSYS|SYS|PWR|POWER|LDO|BUCK|BOOST|DCDC|VREF|VCORE|VDDIO|VDDA|VDDD|VCCA|VCCB|\+?\d+(?:\.\d+)?V\d*)$/.test(segs[0])) {
+    if (/^(?:VIN|VOUT|VCC|VDD|AVDD|DVDD|VBUS|VBAT|BAT|VSYS|SYS|VISO|PWR|POWER|LDO|BUCK|BOOST|DCDC|VREF|VCORE|VDDIO|VDDA|VDDD|VCCA|VCCB|V\d+|\+?\d+(?:\.\d+)?V\d*)$/.test(segs[0])) {
+      return false;
+    }
+    if (segs.length >= 2 && /^\d+(?:\.\d+)?V\d*$/.test(segs[segs.length - 1]) &&
+        /^(?:ETH|PHY|CORE|IO|ANA|DIG|PLL|RF|SRAM|DDR|USB|MEM|AUDIO|CAM|DISP|LCD|OLED)$/.test(segs[0])) {
       return false;
     }
     return NON_POWER_SIGNAL_RE.test(segs[0]);
@@ -692,12 +702,12 @@ var edaEsbuildExportName = (function () {
     if (looksLikeSignalNet(name)) return "other";
     var upper = String(name || "").toUpperCase().trim();
     var norm = upper.replace(/[^A-Z0-9]/g, "");
-    if (/^(?:VIN|VBUS|VBAT|BATT|BATIN|POWERIN|PWRIN|V5IN|5VIN|IN5V|5VUSB|V5USB|DCIN|USB5V|USBVBUS|USBPWR|USBIN|TYPEC5V|EXT5V|ADAPTER)/.test(norm) ||
-        /^BAT\+$/.test(upper) || /^V[_-]?(?:IN|BUS|BAT)\b/.test(upper)) {
+    if (/^(?:VIN|VBUS|VBAT|BATT|BATIN|POWERIN|PWRIN|V5IN|5VIN|IN5V|5VUSB|V5USB|DCIN|USB5V|USBVBUS|USBPWR|USBIN|TYPEC5V|EXT5V|ADAPTER|V\d+IN)/.test(norm) ||
+        /^BAT\+?$/.test(upper) || /^V[_-]?(?:IN|BUS|BAT)\b/.test(upper)) {
       return "input";
     }
-    if (/^(?:VOUT|VCC|VDD|AVDD|DVDD|VSYS|SYS3V3|SYS5V|SYS1V8|SYS12V|PWR3V3|PWR5V|LDO|BUCK|BOOST|DCDC|VREF|VCORE|VDDIO|VDDA|VDDD|VCCA|VCCB|V3V3|V5V|V5V0|V1V8|V1V2|V2V5|V12V|P3V3|P5V|P5V0|P1V8|P12V)/.test(norm) ||
-        extractRailVoltage(name) !== null || hasNegativeVoltage(name)) {
+    if (/^(?:VOUT|VCC|VDD|AVDD|DVDD|VSYS|VISO|SYS3V3|SYS5V|SYS1V8|SYS12V|PWR3V3|PWR5V|LDO|BUCK|BOOST|DCDC|VREF|VCORE|VDDIO|VDDA|VDDD|VCCA|VCCB|V3V3|V5V|V5V0|V1V8|V1V2|V2V5|V12V|P3V3|P5V|P5V0|P1V8|P12V)/.test(norm) ||
+        /^SYS$/.test(upper) || extractRailVoltage(name) !== null || hasNegativeVoltage(name)) {
       return "output";
     }
     return "other";
@@ -805,14 +815,17 @@ var edaEsbuildExportName = (function () {
     }
     if (/^(?:D|LED|TVS|ESD|VD|DZ|CR)\d+$/.test(refUpper) || refUpper === "LED" || DIODE_VALUE_RE.test(desc)) {
       var isLed = /(?:LED|WS2812|SK6812|SK6805|APA102)/i.test(refUpper + " " + desc);
+      var isMos = /^Q\d+/.test(refUpper) || /(?:AO340\d|SI230\d|MOSFET)/i.test(desc);
       return {
         category: "diode_led",
-        category_label: "二极管 / LED",
+        category_label: isMos ? "防反/开关 MOS 管" : "二极管 / LED",
         risk: "high",
         order: 2,
-        tip: isLed
-          ? "LED 有正负极，焊反不会亮甚至损坏！认准贴片 LED 背面绿色箭头/T字标记或本体缺角（通常指向负极 K），与板子丝印竖杠/缺口对齐。"
-          : "二极管/保护器件有方向，焊反会导致不通电或电源直接短路！认准本体一端白色/银色横杠（负极 K），必须对准 PCB 丝印的竖杠或三角形尖端。"
+        tip: isMos
+          ? "MOS 管（如 SOT-23 封装）3 个脚功能各不相同，焊反或错位会导致供电直通或不出电！核对 1 脚朝向与丝印缺口一致，焊完查相邻脚无连锡。"
+          : (isLed
+            ? "LED 有正负极，焊反不会亮甚至损坏！认准贴片 LED 背面绿色箭头/T字标记或本体缺角（通常指向负极 K），与板子丝印竖杠/缺口对齐。"
+            : "二极管/保护器件有方向，焊反会导致不通电或电源直接短路！认准本体一端白色/银色横杠（负极 K），必须对准 PCB 丝印的竖杠或三角形尖端。")
       };
     }
     var looksLikeIc = /^(?:U|IC)\d+/.test(refUpper) || MCU_NON_REG_RE.test(desc) || IC_PACKAGE_RE.test(meta.footprint || "");
@@ -840,7 +853,9 @@ var edaEsbuildExportName = (function () {
         tip: "极性电容焊反通电会冒烟甚至鼓包炸裂！注意区分：钽电容有横杠的一端是【正极 +】，铝电解电容有黑色/色带阴影的一端是【负极 -】，请核对板子丝印的 + 号！"
       };
     }
-    if (/^(?:U|IC)\d+/.test(refUpper)) {
+    var isIcComp = /^(?:U|IC)\d+/.test(refUpper) ||
+      (!/^(?:J|CN|P|CON|SW|KEY|BTN|HDR|CONN)\d*/.test(refUpper) && IC_PACKAGE_RE.test(meta.footprint || "") && meta.pad_ids.length >= 8);
+    if (isIcComp) {
       var finePitch = FINE_PITCH_RE.test(desc) || meta.pad_ids.length >= 16;
       return {
         category: "ic",
@@ -909,6 +924,372 @@ var edaEsbuildExportName = (function () {
         nets: it.nets
       };
     });
+  }
+
+  var MCU_CORE_RE = /(?:ESP32|ESP8266|STM32|RP2040|RP2350|CH32|GD32|NRF52|NRF53|ATMEGA|ATTINY|SAMD\d|LPC\d|MSP430|PIC\d|FPGA|CPLD|MCU|WROOM|WROVER)/i;
+  var CHARGER_RE = /(?:TP4056|TP4057|TC4056|LGS4056|BQ24\d|BQ25\d|ETA6003|ETA9740|IP5306|MCP73831|CN3791|CHARG)/i;
+  var USB_UART_RE = /(?:CH340|CH341|CH343|CP210|FT232|FT2232|PL2303|USBLC6)/i;
+  var ETH_MOD_RE = /(?:W5500|W5100|LAN8720|ENC28J60|DP83848|KSZ8081|RJ45|J1B1211)/i;
+  var RS485_CAN_RE = /(?:ADM2587|MAX485|SP3485|SP485|SN65HVD|SIT3088|TJA1050|TJA1051|MCP2551|MCP2515|SM712|RS485|CAN)/i;
+  var SENSOR_MOD_RE = /(?:SHT3\d|SHT4\d|BME280|BMP280|AHT20|DHT\d|MPU6050|ICM20\d|LSM6|BMI\d|INA219|INA226|ADS1115|BH1750|VL53|DS18B20|OLED|SSD1306|SH1106|SENSOR|温湿度|传感器)/i;
+
+  function buildBringupPlan(board, spec) {
+    var rails = (spec && Array.isArray(spec.rails)) ? spec.rails : [];
+    var grounds = (spec && Array.isArray(spec.grounds)) ? spec.grounds : [];
+    var metas = collectComponentMetas(board, rails);
+    var allNetNames = (board && Array.isArray(board.nets) ? board.nets : []).map(function (n) { return n.name; });
+    var railSet = Object.create(null);
+    var gndSet = Object.create(null);
+    rails.forEach(function (r) { railSet[r.net_name] = r; });
+    grounds.forEach(function (g) { gndSet[g] = true; });
+
+    function isPassiveOrSupport(m) {
+      return /^(?:R|C|L|FB|F|D|Q|Y|X|SW|KEY|BTN|LED|PWR|CHG|TP)\d*/.test(m.refUpper) ||
+        /^(?:BOOT|EN|RST|RESET)$/.test(m.refUpper);
+    }
+
+    function metaNetsNonGnd(m) {
+      return (m.nets || []).filter(function (n) { return !gndSet[n]; });
+    }
+
+    // 1. 识别核心器件归属：电源（输入/稳压） / 充放电 / MCU 核心 / 烧录串口 / 各功能外围模块
+    var assigned = Object.create(null); // component_id -> bucketId
+    var buckets = {
+      power: { refs: [], pad_ids: [], metas: [], nets: Object.create(null) },
+      mcu: { refs: [], pad_ids: [], metas: [], nets: Object.create(null) },
+      mod_charger: { title: "锂电池充放电与供电切换模块", icon: "🔋", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_usb_uart: { title: "USB 转串口 / 烧录通信模块", icon: "🔌", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_i2c_sensor: { title: "I2C / 传感器子模块", icon: "🌡️", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_eth: { title: "以太网通信模块", icon: "🌐", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_bus: { title: "RS485 / CAN 工业总线模块", icon: "📡", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_ui: { title: "指示灯 / 交互显示与接口模块", icon: "💡", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] },
+      mod_other: { title: "其他扩展功能模块", icon: "🧩", refs: [], pad_ids: [], metas: [], nets: Object.create(null), checks: [] }
+    };
+
+    function addToBucket(bKey, m) {
+      if (!m || !m.component_id || assigned[m.component_id]) return;
+      assigned[m.component_id] = bKey;
+      var b = buckets[bKey];
+      b.refs.push(m.ref);
+      b.metas.push(m);
+      for (var i = 0; i < m.pad_ids.length; i += 1) b.pad_ids.push(m.pad_ids[i]);
+      metaNetsNonGnd(m).forEach(function (n) { b.nets[n] = true; });
+    }
+
+    // 第一轮：先归类有明确功能的核心芯片与接口
+    for (var i = 0; i < metas.length; i += 1) {
+      var m = metas[i];
+      var desc = m.desc;
+      var nStr = m.nets.join(" ");
+      var hasPowerOnlyNet = m.nets.length > 0 && m.nets.every(function (n) {
+        return !!railSet[n] || !!gndSet[n] || /^(?:SW|FB|BST|BOOT_BUCK|COMP|VREF|SS|PG|EN_BUCK)/i.test(n);
+      });
+
+      if (CHARGER_RE.test(desc) || (/^(?:J|CN|P)\d*/.test(m.refUpper) && m.nets.some(function (n) { return /^(?:BAT|VBAT|BATT)\+?$/i.test(n); }))) {
+        addToBucket("mod_charger", m);
+      } else if (m.is_regulator ||
+          (/^(?:D|TVS|ESD|F)\d*/.test(m.refUpper) && hasPowerOnlyNet) ||
+          (/^(?:USBC|USB|DC|PWR|POWER|J|CN)\d*/.test(m.refUpper) && (CONNECTOR_VALUE_RE.test(desc) || m.touches_input_rail) && !ETH_MOD_RE.test(desc) && !/\bJTAG\b/i.test(nStr))) {
+        addToBucket("power", m);
+      } else if (MCU_CORE_RE.test(desc)) {
+        addToBucket("mcu", m);
+      } else if (USB_UART_RE.test(desc)) {
+        addToBucket("mod_usb_uart", m);
+      } else if (ETH_MOD_RE.test(desc) || /\bETH_(?:TX|RX|RD|TD|CS|RST|1V2)/i.test(nStr)) {
+        addToBucket("mod_eth", m);
+      } else if (RS485_CAN_RE.test(desc) || /\b(?:RS485|CAN_[HL]|GND_ISO|VISO)\b/i.test(nStr)) {
+        addToBucket("mod_bus", m);
+      } else if (SENSOR_MOD_RE.test(desc) || (/^(?:U|IC)\d+/.test(m.refUpper) && /\b(?:SCL|SDA)\b/i.test(nStr))) {
+        addToBucket("mod_i2c_sensor", m);
+      } else if (/^(?:BOOT|EN|RST|RESET)$/i.test(m.refUpper) || (/^(?:SW|KEY|BTN)\d*/.test(m.refUpper) && /\b(?:BOOT|IO0|EN|RST|RESET|NRST)\b/i.test(nStr))) {
+        addToBucket("mcu", m);
+      } else if (/^(?:Y|X|XTAL)\d+/.test(m.refUpper)) {
+        addToBucket("mcu", m);
+      } else if (/^(?:CHG)$/i.test(m.refUpper) || (/\b(?:CHRG|STDBY|BAT|VBAT)\b/i.test(nStr) && /^(?:Q|LED|D)\d*/.test(m.refUpper))) {
+        addToBucket("mod_charger", m);
+      } else if (/^(?:PWR|LED)\d*/.test(m.refUpper) || /LED/i.test(m.footprint) || /ENCODER|PHOTO|STRIP/i.test(m.refUpper + " " + nStr)) {
+        addToBucket("mod_ui", m);
+      } else if (!isPassiveOrSupport(m)) {
+        if (/^(?:J|CN|P)\d*/.test(m.refUpper) && /\b(?:JTAG|SWD|SWDIO|SWCLK|UART|TXD?|RXD?)\b/i.test(nStr)) {
+          addToBucket("mcu", m);
+        } else {
+          addToBucket("mod_other", m);
+        }
+      }
+    }
+
+    // 第二轮：将配套的电阻/电容/电感/二极管按共享特征网络（非全局电源/地）自动吸附到对应模块，实现“焊这一块时整批配套件一起亮出”
+    var bucketOrder = ["power", "mod_charger", "mod_eth", "mod_bus", "mod_usb_uart", "mod_i2c_sensor", "mcu", "mod_ui", "mod_other"];
+    for (var pi = 0; pi < metas.length; pi += 1) {
+      var pm = metas[pi];
+      if (assigned[pm.component_id]) continue;
+      var sigNets = metaNetsNonGnd(pm).filter(function (n) { return !railSet[n]; });
+      var matchedBucket = null;
+      if (sigNets.length) {
+        for (var bi = 0; bi < bucketOrder.length && !matchedBucket; bi += 1) {
+          var bk = bucketOrder[bi];
+          var bNets = buckets[bk].nets;
+          for (var si = 0; si < sigNets.length; si += 1) {
+            if (bNets[sigNets[si]]) { matchedBucket = bk; break; }
+          }
+        }
+      }
+      if (!matchedBucket) {
+        // 纯挂在电源和地之间的滤波/退耦电容、保险丝、电感归入电源阶段
+        var touchesRail = pm.power_rails.length > 0;
+        if (touchesRail && /^(?:C|EC|CE|L|FB|F|D|Q)\d*/.test(pm.refUpper)) {
+          matchedBucket = "power";
+        } else if (touchesRail && /^(?:R)\d*/.test(pm.refUpper) && pm.nets.some(function (n) { return /^(?:CC[12]|FB|SW|BOOT_BUCK|PROG|EN)/i.test(n); })) {
+          matchedBucket = "power";
+        }
+      }
+      if (matchedBucket) addToBucket(matchedBucket, pm);
+    }
+
+    // 整理排序去重工具
+    function uniqSorted(arr) {
+      var m = Object.create(null);
+      var out = [];
+      for (var k = 0; k < arr.length; k += 1) {
+        if (arr[k] && !m[arr[k]]) { m[arr[k]] = true; out.push(arr[k]); }
+      }
+      return out.sort(compareRefNatural);
+    }
+    function uniqIds(arr) {
+      var m = Object.create(null);
+      var out = [];
+      for (var k = 0; k < arr.length; k += 1) {
+        if (arr[k] && !m[arr[k]]) { m[arr[k]] = true; out.push(arr[k]); }
+      }
+      return out;
+    }
+
+    // 收集关键信号测点帮助（例如 EN / SCL / SDA / UART / SW_BUCK）
+    function findNetsMatching(re) {
+      return allNetNames.filter(function (n) { return re.test(n); }).slice(0, 4);
+    }
+    function probeSummary(netName) {
+      var pr = pickProbeForNet(board, netName);
+      return { net_name: netName, label: pr.label, pad_ids: pr.pad_ids, x: pr.x, y: pr.y };
+    }
+
+    var steps = [];
+    // Step 0: 空板体检（焊前检查）
+    steps.push({
+      step_id: "stage_bare_pcb",
+      phase_index: 0,
+      phase_tag: "阶段 0 · 焊前空板体检",
+      title: "拿到空板先测 30 秒，排除板厂微短路再动烙铁",
+      gate_type: "manual",
+      requires_power: false,
+      component_refs: [],
+      pad_ids: [],
+      rail_names: rails.map(function (r) { return r.net_name; }),
+      solder_order_tip: "在还没焊任何元件前，用万用表蜂鸣档/电阻档测一遍主电源和地线，确认空板本身无短路，并核对丝印方向标记。",
+      test_checks: [
+        { id: "bare_visual", label: "肉眼检查空板：焊盘无连桥/翘铜，芯片第 1 脚圆点、二极管竖杠、电容 + 号丝印清晰" },
+        { id: "bare_short", label: "空板断电测主电源与地线之间电阻：必须为 OL（无穷大 / 不响），排除了板子本身瑕疵再开焊" },
+        { id: "bare_tools", label: "准备好恒温烙铁/助焊剂、可调电源（先限流 100–200mA）或带过流保护的 USB 线，电源保持关闭" }
+      ],
+      probe_hints: [],
+      fail_tip: "若空板阶段电源和地就导通（接近 0Ω），说明 PCB 制板或铺铜桥接有瑕疵，切勿继续焊接元件！"
+    });
+
+    // Step 1: DC-DC / LDO 电源系统（核心门禁）
+    var pwrRefs = uniqSorted(buckets.power.refs);
+    var pwrRailNames = rails.map(function (r) { return r.net_name; });
+    var hasBuck = allNetNames.some(function (n) { return /(?:SW_?BUCK|FB_?BUCK|BOOT_?BUCK|\bSW\b)/i.test(n); }) ||
+      buckets.power.metas.some(function (m) { return /(?:BUCK|LMR|TPS54|TPS62|MP1584|MP23|SY80|SY81|LM2596|XL4015|XL1509|DCDC|DC-DC)/i.test(m.desc); });
+    var pwrChecks = [
+      { id: "pwr_solder", label: "只焊输入接口（USB/DC座）、保护二极管/保险丝、DC-DC/LDO 稳压芯片及配套电感/滤波电容（先不焊 MCU 和传感器！）" },
+      { id: "pwr_cold_short", label: "【断电测短路】拔掉电源，测所有电源轨对地阻值均通过安全红线（>50Ω 或显示 OL），下方断电安全锁变绿" },
+      { id: "pwr_hot_volt", label: "【限流上电查电压】限流 100–200mA 上电（轻摸稳压芯片无发烫），测得各路供电（如 5V / 3.3V）均在正常误差内" }
+    ];
+    if (hasBuck) {
+      pwrChecks.push({ id: "pwr_buck_extra", label: "【DC-DC 专项】重点确认功率电感未虚焊、自举电容（BOOT）与反馈分压电阻（FB）阻值无焊错，空载电流应平稳且芯片不烫手" });
+    }
+    steps.push({
+      step_id: "stage_power",
+      phase_index: 1,
+      phase_tag: "阶段 1 · DC-DC / LDO 电源系统",
+      title: hasBuck ? "先焊并验证 DC-DC 降压与稳压电源（不通过绝不焊主控！）" : "先焊并验证供电接口与 LDO 稳压电源（不通过绝不焊主控！）",
+      gate_type: "power_verified",
+      requires_power: true,
+      component_refs: pwrRefs,
+      pad_ids: uniqIds(buckets.power.pad_ids),
+      rail_names: pwrRailNames,
+      solder_order_tip: "焊接原则：先矮后高、先贴片阻容再焊稳压芯片，最后焊 USB/DC 大接口。电源未测出稳定电压前，严禁焊接昂贵的主控芯片！",
+      test_checks: pwrChecks,
+      probe_hints: pwrRailNames.slice(0, 4).map(probeSummary),
+      fail_tip: "若上电触发限流或无输出：立即断电！优先查稳压芯片方向/连锡、输入防反二极管极性、反馈电阻阻值与滤波电容是否焊反。"
+    });
+
+    // Step 2: MCU 最小系统与烧录（若板卡检测到 MCU / 下载口）
+    var mcuRefs = uniqSorted(buckets.mcu.refs);
+    var usbUartRefs = uniqSorted(buckets.mod_usb_uart.refs);
+    var enNets = findNetsMatching(/^(?:EN|NRST|RST|RESET|MCU_RST)$/i);
+    var bootNets = findNetsMatching(/^(?:BOOT\d*|IO0|GPIO0)$/i);
+    var debugNets = findNetsMatching(/^(?:SWDIO|SWCLK|JTAG_TCK|JTAG_TMS|UART0?_TX|UART0?_RX|UART_TXD|UART_RXD|USB_DP|USB_DN)$/i);
+    var mcuCombinedRefs = uniqSorted(mcuRefs.concat(usbUartRefs));
+    var mcuCombinedPads = uniqIds(buckets.mcu.pad_ids.concat(buckets.mod_usb_uart.pad_ids));
+    if (mcuCombinedRefs.length > 0) {
+      var mcuProbeNets = enNets.concat(bootNets).concat(debugNets).slice(0, 4);
+      var mcuChecks = [
+        { id: "mcu_solder", label: "确认阶段 1 电源全部正常后，再焊主控芯片" + (mcuRefs.length ? ("（" + mcuRefs.slice(0, 5).join("、") + "）") : "") + (usbUartRefs.length ? ("、USB 转串口/保护芯片（" + usbUartRefs.slice(0, 3).join("、") + "）") : "") + "及晶振/复位/BOOT 按键" },
+        { id: "mcu_res_recheck", label: "【增量防短路复测】焊完 MCU 先别插电！复测 3.3V 对地阻值仍 >50Ω（排除主控细脚连锡把 3.3V 拉短路）" },
+        { id: "mcu_en_boot", label: "【上电查最小系统】限流上电：3.3V 电压不跌落、芯片微温不烫手" + (enNets.length ? ("；测复位/使能脚 " + enNets.join("/") + " 应为高电平（≈3.3V）") : "") + (bootNets.length ? ("；" + bootNets.join("/") + " 默认高电平、按住按键变低") : "") },
+        { id: "mcu_flash", label: "【联机与点灯验证】插 USB 或接调试器（" + (debugNets.length ? debugNets.slice(0, 3).join("/") : "串口/SWD") + "）：电脑能识别端口/芯片 ID，成功烧录最小测试固件（点灯或串口打印）" }
+      ];
+      steps.push({
+        step_id: "stage_mcu",
+        phase_index: 2,
+        phase_tag: "阶段 2 · MCU 最小系统与烧录",
+        title: "焊接主控芯片与下载电路，确认能正常上电并烧录固件",
+        gate_type: "manual_after_power",
+        requires_power: true,
+        component_refs: mcuCombinedRefs,
+        pad_ids: mcuCombinedPads,
+        rail_names: rails.filter(function (r) { return /3V3|3\.3|1V8|VDD|VCC/i.test(r.net_name); }).map(function (r) { return r.net_name; }),
+        solder_order_tip: "密脚 QFN/LQFP 或模组芯片先对齐 1 脚圆点/天线方向，点焊对角固定后再拖焊；焊完必须先断电复测 3.3V 对地阻值再通电！",
+        test_checks: mcuChecks,
+        probe_hints: mcuProbeNets.map(probeSummary),
+        fail_tip: "若焊完 MCU 后 3.3V 突然短路或掉压：100% 是刚焊的 MCU/串口芯片连锡或方向焊反，无需回头怀疑阶段 1 电源！若识别不到串口，查 USB D+/D-、CH340 供电、EN 上拉与 BOOT 引脚电平。"
+      });
+    }
+
+    // Step 3+: 各功能子模块分批焊接与自检
+    var moduleDefs = [
+      {
+        key: "mod_charger",
+        buildChecks: function (b) {
+          var chgNets = findNetsMatching(/^(?:BAT|VBAT|SYS|CHRG_DET|STDBY_DET|PROG)$/i);
+          return [
+            { id: "solder", label: "焊接电池座、充电管理芯片及防反接 MOS/指示灯（" + uniqSorted(b.refs).slice(0, 6).join("、") + "），先不要插锂电池！" },
+            { id: "cold", label: "【增量复测】断电复测 BAT 与 5V/SYS 对地不短路（>50Ω）" },
+            { id: "hot", label: "【空载测充电输出】仅插 USB 5V（不接电池），测 BAT 端电压约 4.1–4.2V（或充电灯按规格指示）；确认无发热后再接入锂电池复核充电电流与防反切换" }
+          ].concat(chgNets.length ? [{ id: "nets", label: "重点关注测试节点：" + chgNets.join("、") }] : []);
+        },
+        probeRe: /^(?:BAT|VBAT|SYS|CHRG_DET|PROG)$/i,
+        failTip: "若接电池发烫或无输出：立即拔电池！重点查电池座正负极顺序（PH2.0 极易红黑线反序）、AO3401/防反 MOS 方向及充电芯片散热焊盘连锡。"
+      },
+      {
+        key: "mod_i2c_sensor",
+        buildChecks: function (b) {
+          var i2cNets = findNetsMatching(/^(?:SCL\d*|SDA\d*|I2C\d*_(?:SCL|SDA))$/i);
+          return [
+            { id: "solder", label: "焊接传感器及配套上拉电阻/退耦电容（" + uniqSorted(b.refs).slice(0, 6).join("、") + "），注意 DFN/QFN 传感器风枪温度勿过高且不可进助焊剂到感测孔" },
+            { id: "cold", label: "【增量复测】断电复测 3.3V 及 " + (i2cNets.length ? i2cNets.join("/") : "SCL/SDA") + " 对地阻值正常，确认无焊锡把信号脚拉到地" },
+            { id: "hot", label: "【通电静态电平 + 扫描地址】上电测 " + (i2cNets.length ? i2cNets.join("、") : "SCL/SDA") + " 空闲电压应被上拉至 ≈3.3V；MCU 跑 I2C Scanner 能稳定扫到器件地址并读出合理数据" }
+          ];
+        },
+        probeRe: /^(?:SCL\d*|SDA\d*|I2C\d*_(?:SCL|SDA))$/i,
+        failTip: "若 I2C 扫不到地址：先测 SCL/SDA 空闲是否为 3.3V（若为 0V 查上拉电阻漏焊或传感器引脚连锡接地；若为 3.3V 仍无响应查传感器虚焊或地址脚配置）。"
+      },
+      {
+        key: "mod_eth",
+        buildChecks: function (b) {
+          var ethNets = findNetsMatching(/^(?:ETH_1V2|3V3A|ETH_RST|ETH_CS|ETH_INT)$/i);
+          return [
+            { id: "solder", label: "焊接以太网控制器、晶振及 RJ45 网口（" + uniqSorted(b.refs).slice(0, 6).join("、") + "）" },
+            { id: "cold", label: "【增量复测】断电复测 3.3V / 3V3A" + (allNetNames.indexOf("ETH_1V2") >= 0 ? " / ETH_1V2" : "") + " 对地阻值无短路" },
+            { id: "hot", label: "【供电与链路验证】上电测以太网内部稳压（如 ETH_1V2 ≈ 1.2V、3V3A ≈ 3.3V），插网线观察 RJ45 Link/Act 灯亮起，MCU 能通过 SPI 读到芯片版本号" }
+          ].concat(ethNets.length ? [{ id: "nets", label: "重点关注测试节点：" + ethNets.join("、") }] : []);
+        },
+        probeRe: /^(?:ETH_1V2|3V3A|ETH_RST|ETH_CS)$/i,
+        failTip: "若读不到 W5500/PHY 版本或网口不亮：先查 25MHz 晶振与内部 1.2V 稳压电容（TOCAP/ETH_1V2），再查 SPI 片选与复位脚电平。"
+      },
+      {
+        key: "mod_bus",
+        buildChecks: function (b) {
+          var busNets = findNetsMatching(/^(?:VISO|GND_ISO|RS485_A|RS485_B|RS485_DE|CAN_H|CAN_L)$/i);
+          return [
+            { id: "solder", label: "焊接 RS485/CAN 收发器、TVS 保护管及端子（" + uniqSorted(b.refs).slice(0, 6).join("、") + "）" },
+            { id: "cold", label: "【隔离与总线防短路】断电测隔离电源 VISO 对隔离地 GND_ISO 不短路，且主地 GND 与隔离地 GND_ISO 保持电气隔离（OL）" },
+            { id: "hot", label: "【通电静态与回环测试】上电测 VISO 电压正常，测总线空闲差分电压（A-B 符合偏置预期），接上位机/USB 转 485 完成收发回环验证" }
+          ].concat(busNets.length ? [{ id: "nets", label: "重点关注测试节点：" + busNets.join("、") }] : []);
+        },
+        probeRe: /^(?:VISO|RS485_A|RS485_B|RS485_DE|CAN_H|CAN_L)$/i,
+        failTip: "若收发乱码或不通：核对 A/B 线序、DE/RE 方向控制脚电平与终端匹配电阻，隔离型芯片重点确认隔离侧电源 VISO 已建立。"
+      },
+      {
+        key: "mod_ui",
+        buildChecks: function (b) {
+          return [
+            { id: "solder", label: "焊接状态 LED、限流电阻、按键/编码器等交互件（" + uniqSorted(b.refs).slice(0, 8).join("、") + "），核对 LED 极性" },
+            { id: "cold", label: "【增量复测】用万用表二极管档轻点 LED 两端可微亮验证方向无反；复测主电源对地无新增短路" },
+            { id: "hot", label: "【功能联动验证】上电确认电源指示灯亮起，运行固件逐个测试状态灯、按键与编码器响应" }
+          ];
+        },
+        probeRe: /^(?:LED_|LEDA_|KEY|BTN|ENCODER)/i,
+        failTip: "LED 不亮九成是正负极焊反或限流电阻虚焊；若按按键无反应，用万用表通断档测按键按下时引脚是否导通。"
+      },
+      {
+        key: "mod_other",
+        buildChecks: function (b) {
+          return [
+            { id: "solder", label: "焊接该扩展模块器件（" + uniqSorted(b.refs).slice(0, 8).join("、") + "）" },
+            { id: "cold", label: "【增量复测】焊完先断电复测主电源对地阻值仍 >50Ω，确认未引入短路" },
+            { id: "hot", label: "【通电功能验证】限流上电复核主电源电压不跌落、器件不发烫，再运行对应驱动测试功能" }
+          ];
+        },
+        probeRe: /^$/,
+        failTip: "每焊完一个扩展模块立刻断电复测电源对地阻值，一旦异常只需检查本模块刚焊的几颗器件，避免整板返工！"
+      }
+    ];
+
+    var modIdx = 0;
+    for (var md = 0; md < moduleDefs.length; md += 1) {
+      var def = moduleDefs[md];
+      var b = buckets[def.key];
+      if (!b || !b.refs.length) continue;
+      // 若 USB 转串口已并入 MCU 阶段，不再单独重复列一张空卡
+      if (def.key === "mod_usb_uart" && mcuCombinedRefs.length > 0) continue;
+      modIdx += 1;
+      var pNets = def.probeRe ? findNetsMatching(def.probeRe).slice(0, 3) : [];
+      steps.push({
+        step_id: "stage_" + def.key,
+        phase_index: 3,
+        module_index: modIdx,
+        phase_tag: "阶段 3." + modIdx + " · 功能模块测试",
+        title: b.icon + " " + b.title,
+        gate_type: "manual_after_power",
+        requires_power: true,
+        component_refs: uniqSorted(b.refs),
+        pad_ids: uniqIds(b.pad_ids),
+        rail_names: Object.keys(b.nets).filter(function (n) { return !!railSet[n]; }),
+        solder_order_tip: "分模块焊接铁律：每次只焊当前这 1 个模块 → 断电复测电源阻值 → 限流上电验证本模块功能 → 通过后再焊下一个模块！",
+        test_checks: def.buildChecks(b),
+        probe_hints: pNets.map(probeSummary),
+        fail_tip: def.failTip
+      });
+    }
+
+    // Step 4: 整板联合烤机与收尾
+    steps.push({
+      step_id: "stage_final_soak",
+      phase_index: 4,
+      phase_tag: "阶段 4 · 整板联合验证与收尾",
+      title: "全部模块就位后复查整机电流、温升与长稳运行",
+      gate_type: "manual_after_power",
+      requires_power: true,
+      component_refs: [],
+      pad_ids: [],
+      rail_names: pwrRailNames,
+      solder_order_tip: "全部模块分别通过后，合体跑全功能固件，把隐藏的电源功率不足或热耦合问题在桌面阶段提前暴露。",
+      test_checks: [
+        { id: "soak_wash", label: "用洗板水/酒精清理残留助焊剂（特别是密脚芯片、晶振、高阻传感器周围），吹干后再上电" },
+        { id: "soak_current", label: "观察整机满载电流与各路电压：电源无明显跌落，稳压芯片/电感/主控手摸温热不烫手（持续运行 5–10 分钟）" },
+        { id: "soak_all", label: "同时运行通信、传感器、指示灯等全部功能，确认无互相干扰或偶发重启，导出本检查单留档" }
+      ],
+      probe_hints: [],
+      fail_tip: "若单个模块都正常、合体后重启或掉压：通常是输入电源电流裕量不足、LDO 过热保护或大电流负载启动冲击导致，重点查总电流与输出退耦电容。"
+    });
+
+    return {
+      total_steps: steps.length,
+      module_count: modIdx,
+      steps: steps
+    };
   }
 
   function inferBringupSpec(board) {
@@ -991,7 +1372,7 @@ var edaEsbuildExportName = (function () {
         component_refs: ctrlRefs
       }
     ];
-    return {
+    var specObj = {
       board_name: (board && board.board_name) || "PCB",
       pcb_uuid: (board && board.pcb_uuid) || "",
       grounds: grounds,
@@ -1001,6 +1382,8 @@ var edaEsbuildExportName = (function () {
       unresolved: unresolved,
       default_resistance_note: "断电最小对地阻值默认 50Ω 参考值，请按板卡实际情况核对后再确认。"
     };
+    specObj.bringup_plan = buildBringupPlan(board, specObj);
+    return specObj;
   }
 
   function trackAnchors(board, netName, cfg) {
@@ -1465,10 +1848,24 @@ var edaEsbuildExportName = (function () {
     }
     var tps = (board && board.testpoints ? board.testpoints : []).filter(function (tp) { return tp.net === netName; });
     if (tps.length) return { pad_ids: [tps[0].pad_id], x: tps[0].x, y: tps[0].y, label: "专用测试焊盘" };
+    function rankPad(p) {
+      var hasComp = p.component_id && compById[p.component_id] && compById[p.component_id].reference ? 1 : 0;
+      var area = (isFiniteNum(p.width) ? p.width : 0) * (isFiniteNum(p.height) ? p.height : 0);
+      var isThroughHole = p.hole_diameter && p.hole_diameter > 0 ? 1 : 0;
+      var ref = hasComp ? String(compById[p.component_id].reference || "").toUpperCase() : "";
+      var preferRef = /^(?:J|P|CN|USB|C|R|D|F|TP|H)\d*/.test(ref) ? 1 : 0;
+      return hasComp * 100000 + preferRef * 20000 + isThroughHole * 5000 + Math.min(area, 15000);
+    }
     var pads = (board && board.pads ? board.pads : []).filter(function (p) { return p.net === netName && p.exposed === true; });
-    if (pads.length) return { pad_ids: [pads[0].id], x: pads[0].x, y: pads[0].y, label: padDesc(pads[0], "好戳的裸露焊盘") };
+    if (pads.length) {
+      pads.sort(function (a, b) { return rankPad(b) - rankPad(a) || compareStr(a.id, b.id); });
+      return { pad_ids: [pads[0].id], x: pads[0].x, y: pads[0].y, label: padDesc(pads[0], "好戳的裸露焊盘") };
+    }
     var anyPads = (board && board.pads ? board.pads : []).filter(function (p) { return p.net === netName; });
-    if (anyPads.length) return { pad_ids: [anyPads[0].id], x: anyPads[0].x, y: anyPads[0].y, label: padDesc(anyPads[0], "焊盘") };
+    if (anyPads.length) {
+      anyPads.sort(function (a, b) { return rankPad(b) - rankPad(a) || compareStr(a.id, b.id); });
+      return { pad_ids: [anyPads[0].id], x: anyPads[0].x, y: anyPads[0].y, label: padDesc(anyPads[0], "焊盘") };
+    }
     return { pad_ids: [], x: null, y: null, label: "网络 " + netName };
   }
 
@@ -1954,9 +2351,20 @@ var edaEsbuildExportName = (function () {
       }
     }
 
+    var powerRailsAllVerified = faultDomains.length > 0 && safeToEnergize &&
+      faultDomains.every(function (d) {
+        return d.status === "ruled_out" || (d.nominal_voltage_v === null && d.measured_v !== null && d.measured_v > 0 && d.status !== "suspect" && d.status !== "confirmed");
+      });
+    var powerAnyFault = faultDomains.some(function (d) { return d.status === "confirmed" || d.status === "suspect"; });
+    var powerStageStatus = powerAnyFault
+      ? "blocked_fault"
+      : (powerRailsAllVerified ? "passed" : (safeToEnergize ? "ready_for_voltage" : "blocked_short_check"));
+
     return {
       board_name: (spec && spec.board_name) || (board && board.board_name) || "PCB",
       power_safe_to_energize: safeToEnergize,
+      power_stage_verified: powerRailsAllVerified,
+      power_stage_status: powerStageStatus,
       safety_gate_reason: gateReason,
       completed_stages: Array.isArray(completedStages) ? completedStages : [],
       fault_domains: faultDomains,
@@ -1982,6 +2390,20 @@ var edaEsbuildExportName = (function () {
         "</td><td><strong>" + escHtml(statusZh[d.status] || d.status) + "</strong></td><td>" + escHtml(d.note) + hints + "</td></tr>";
     }).join("");
     var watch = (spec && Array.isArray(spec.soldering_watchlist) ? spec.soldering_watchlist : buildSolderingWatchlist(board, spec));
+    var planObj = (spec && spec.bringup_plan) ? spec.bringup_plan : buildBringupPlan(board, spec);
+    var planHtml = "";
+    if (planObj && Array.isArray(planObj.steps) && planObj.steps.length) {
+      var pRows = planObj.steps.map(function (st) {
+        var refs = st.component_refs && st.component_refs.length ? st.component_refs.join("、") : "（全板通用检查）";
+        var checks = (st.test_checks || []).map(function (c) { return "□ " + escHtml(c.label); }).join("<br>");
+        return "<tr><td><strong>" + escHtml(st.phase_tag) + "</strong><br>" + escHtml(st.title) +
+          "</td><td>" + escHtml(refs) +
+          "</td><td>" + checks + "<br><small>翻车先查：" + escHtml(st.fail_tip || "") + "</small></td></tr>";
+      }).join("");
+      planHtml = "<h2>分阶段模块化焊接与测试清单（空板 → 电源 → MCU → 各子模块 → 整机）</h2>" +
+        "<table><thead><tr><th>阶段 / 模块</th><th>本批先焊器件</th><th>断电 / 通电验收项</th></tr></thead>" +
+        "<tbody>" + pRows + "</tbody></table>";
+    }
     var watchHtml = "";
     if (watch.length) {
       var wRows = watch.map(function (w) {
@@ -2006,7 +2428,7 @@ var edaEsbuildExportName = (function () {
       "<p>导出自嘉立创 EDA 新手助手（断网可用，方便带去焊接台边测边勾）。</p>" +
       "<div class=\"gate\">" + escHtml((state && state.safety_gate_reason) || "") + "</div>" +
       "<table><thead><tr><th>电源线</th><th>黑表笔地线</th><th>断电阻值</th><th>通电电压</th><th>状态</th><th>结果与修板建议</th></tr></thead>" +
-      "<tbody>" + rows + "</tbody></table>" + watchHtml + "</body></html>";
+      "<tbody>" + rows + "</tbody></table>" + planHtml + watchHtml + "</body></html>";
   }
 
   /* ==================== 嘉立创 EDA 原生文档读写与事务宿主 ==================== */
@@ -2180,11 +2602,24 @@ var edaEsbuildExportName = (function () {
         warnings.push("元件引脚读取告警: " + String(e && e.message || e));
       }
       var fp = comp.getState_Footprint ? comp.getState_Footprint() : null;
+      var otherProps = (comp.getState_OtherProperty && comp.getState_OtherProperty()) || {};
+      var rawName = textOrNull(comp.getState_Name ? comp.getState_Name() : null) || "";
+      var mfgId = textOrNull(comp.getState_ManufacturerId ? comp.getState_ManufacturerId() : null) || "";
+      var lcscName = textOrNull(otherProps["LCSC Part Name"]) || "";
+      var otherVal = textOrNull(otherProps["Value"]) || "";
+      var otherFp = textOrNull(otherProps["Footprint"]) || "";
+      var isFormula = /^=\s*\{[^}]+\}\s*$/.test(rawName);
+      var resolvedValue = (!isFormula && rawName) ? rawName : (mfgId || otherVal || lcscName || "");
+      if (resolvedValue && lcscName && resolvedValue.toUpperCase().indexOf(lcscName.toUpperCase()) < 0 &&
+          lcscName.length <= 24 && !/^=\s*\{/.test(lcscName) && resolvedValue !== lcscName) {
+        resolvedValue = resolvedValue + " (" + lcscName + ")";
+      }
+      var resolvedFp = textOrNull(fp && typeof fp === "object" ? fp.name : fp) || otherFp || "";
       components.push({
         id: cid,
         reference: textOrNull(comp.getState_Designator ? comp.getState_Designator() : null) || cid,
-        value: textOrNull(comp.getState_Name ? comp.getState_Name() : null) || "",
-        footprint: textOrNull(fp && typeof fp === "object" ? fp.name : fp) || "",
+        value: resolvedValue,
+        footprint: resolvedFp,
         pad_ids: pinIds
       });
     }
@@ -3252,14 +3687,17 @@ var edaEsbuildExportName = (function () {
       }
     } catch (_) {}
     try {
-      await eda.sys_IFrame.openIFrame("/iframe/panel.html", 1040, 720, PANEL_ID, {
+      await eda.sys_IFrame.openIFrame("/iframe/panel.html", 860, 600, PANEL_ID, {
+        title: "BoardBringup · 新手焊接与通电助手",
         maximizeButton: true,
-        minimizeButton: true
+        minimizeButton: true,
+        minimizeStyle: "collapsed",
+        grayscaleMask: false
       });
       return true;
     } catch (_) {
       try {
-        await eda.sys_IFrame.openIFrame("/iframe/panel.html", 1040, 720);
+        await eda.sys_IFrame.openIFrame("/iframe/panel.html", 860, 600);
         return true;
       } catch (err) {
         try {
@@ -3316,11 +3754,17 @@ var edaEsbuildExportName = (function () {
 
   async function openGuide() {
     try {
-      await eda.sys_IFrame.openIFrame("/iframe/guide.html", 760, 640, GUIDE_ID);
+      await eda.sys_IFrame.openIFrame("/iframe/guide.html", 720, 560, GUIDE_ID, {
+        title: "BoardBringup · 30 秒新手教程",
+        maximizeButton: true,
+        minimizeButton: true,
+        minimizeStyle: "collapsed",
+        grayscaleMask: false
+      });
       return true;
     } catch (_) {
       try {
-        await eda.sys_IFrame.openIFrame("/iframe/guide.html", 760, 640);
+        await eda.sys_IFrame.openIFrame("/iframe/guide.html", 720, 560);
         return true;
       } catch (__) {
         try {
@@ -3346,6 +3790,7 @@ var edaEsbuildExportName = (function () {
     parseCsvTestpoints: parseCsvTestpoints,
     planDft: planDft,
     inferBringupSpec: inferBringupSpec,
+    buildBringupPlan: buildBringupPlan,
     buildSolderingWatchlist: buildSolderingWatchlist,
     buildPowerTopology: buildPowerTopology,
     evaluateBringup: evaluateBringup,

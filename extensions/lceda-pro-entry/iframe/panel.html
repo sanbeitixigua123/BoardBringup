@@ -33,18 +33,20 @@
       --shadow: 0 2px 6px rgba(15, 44, 68, 0.05);
     }
     * { box-sizing: border-box; }
-    body {
+    html, body {
       margin: 0;
+      padding: 0;
       background: var(--bg);
       color: var(--text);
       font: 14px/1.6 system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+      overflow-x: hidden;
     }
     .topbar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 10px; padding: 10px 16px;
-      background: linear-gradient(90deg, #0c2438 0%, #143d61 100%);
+      background: #103250;
       color: #fff;
-      box-shadow: 0 2px 8px rgba(12, 36, 56, 0.16);
+      border-bottom: 1px solid #1e4b73;
     }
     .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .mark {
@@ -310,7 +312,52 @@
     .watch-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     .watch-ref { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
     .watch-tip { font-size: 12.5px; color: #334155; margin: 0; }
-    .watch-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+    .watch-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+    .watch-foot .btn { white-space: nowrap; flex-shrink: 0; }
+    .stage-order-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 13px 15px;
+      margin-bottom: 13px;
+    }
+    .stage-order-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 6px;
+    }
+    .stage-order-card h3 { margin: 0; font-size: 14.5px; color: #0f2c44; }
+    .stage-roadmap-list { display: flex; flex-direction: column; gap: 9px; margin-top: 8px; }
+    .roadmap-step {
+      border: 1px solid #d5e0ec;
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: #f8fafc;
+    }
+    .roadmap-step.is-done { background: #f0fdf4; border-color: #86efac; }
+    .roadmap-step.is-active { background: #eff6ff; border-color: #60a5fa; }
+    .roadmap-step.is-locked { background: #f8fafc; border-color: #e2e8f0; }
+    .roadmap-step.is-alert { background: #fef2f2; border-color: #fca5a5; }
+    .roadmap-top {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .roadmap-title { font-weight: 700; font-size: 13.5px; color: #0f2c44; }
+    .roadmap-refs {
+      margin: 5px 0 4px; font-size: 12px; color: #0f766e;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .roadmap-checks { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+    .roadmap-check-item {
+      display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; color: #1e293b; cursor: pointer;
+    }
+    .roadmap-check-item input { margin-top: 3px; flex-shrink: 0; }
+    .roadmap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+    .roadmap-fail {
+      margin: 6px 0 0; padding: 6px 9px; border-radius: 7px;
+      background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 12px;
+    }
+    .roadmap-lock-tip {
+      margin: 5px 0 0; font-size: 12px; color: #b45309; font-weight: 600;
+    }
 
     /* 核心手把手引导卡 + 万用表 SVG 图示 */
     .step-box {
@@ -366,7 +413,7 @@
     .table-wrap { overflow-x: auto; max-height: 280px; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; }
     table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
     th, td { padding: 8px 10px; border-bottom: 1px solid #e7edf4; text-align: left; vertical-align: top; }
-    th { position: sticky; top: 0; background: #eef4fa; font-size: 12px; color: var(--muted); z-index: 1; white-space: nowrap; }
+    th { background: #eef4fa; font-size: 12px; color: var(--muted); white-space: nowrap; }
     tr.row-bad { background: #fff7f7; }
     tr.row-ok { background: #f8fff9; }
     input[type="text"], input[type="number"], input[type="search"], select {
@@ -544,6 +591,11 @@
         <div id="dft-action-alert" class="action-alert hidden"></div>
         <div id="gate-grid" class="gate-grid hidden"></div>
 
+        <div id="dft-l1-nudge" class="next-nudge hidden" style="background:#eff6ff;border-color:#93c5fd;color:#1e3a8a">
+          <span>💡 这块开源板正面已整板铺铜，新加圆测点会和铜皮冲突。你可以一键改用板子上现成好戳的大焊盘（不改板），直接在画布标出位置！</span>
+          <button id="btn-enable-l1" class="btn btn-primary btn-sm" type="button">一键改找现成可戳的大焊盘 →</button>
+        </div>
+
         <div id="dft-next-nudge" class="next-nudge hidden">
           <span>✅ 电源线都已经留好测点！等板子打回来焊好后，切到第 ② 步手把手防冒烟通电。</span>
           <button id="btn-go-bringup" class="btn btn-accent btn-sm" type="button">去 ② 防冒烟焊接与通电 →</button>
@@ -639,6 +691,19 @@
         </div>
         <p id="watchlist-sub" class="note">通电前花 15 秒对着画布核对关键元件方向与焊脚（自动识别结果请对照板子丝印复核），焊好一个勾一个：</p>
         <div id="watchlist-body" class="watch-list"></div>
+      </div>
+
+      <!-- 分阶段模块化焊接与测试路线图（空板 → DC-DC/LDO 电源 → MCU 最小系统 → 各功能子模块 → 整机烤机） -->
+      <div id="stage-order-card" class="stage-order-card hidden">
+        <div class="stage-order-head">
+          <div class="row">
+            <h3>🛠️ 分阶段模块化焊接与测试向导（空板 → 电源 → MCU → 逐模块验收）</h3>
+            <span id="roadmap-badge" class="badge b-info">等待检查</span>
+          </div>
+          <button id="btn-toggle-roadmap" class="btn btn-sm" type="button">收起路线图</button>
+        </div>
+        <p id="roadmap-sub" class="note" style="margin:0 0 6px">硬件老手铁律：每焊完 1 个阶段/模块立刻先断电复测电源对地阻值，再限流上电测本模块功能；一旦异常立刻锁定刚焊的那批元件，绝不整板返工！</p>
+        <div id="stage-order-grid" class="stage-roadmap-list"></div>
       </div>
 
       <!-- 核心引导卡：小白只看这一张卡片就能一步步做完 -->
@@ -840,6 +905,8 @@
         watchlist: [],
         checkedWatchRefs: Object.create(null),
         watchlistCollapsed: false,
+        roadmapChecks: Object.create(null),
+        roadmapCollapsed: false,
         powerOffConfirmed: false,
         observations: [],
         completedStages: [],
@@ -914,6 +981,58 @@
             { stage_id: "regulators", label: "阶段 2 · 3.3V 稳压芯片与滤波电容", net_names: ["SYS_3V3"], component_refs: ["U1", "C1"] },
             { stage_id: "control_feedback", label: "阶段 3 · ESP32-S3 主控与外围", net_names: [], component_refs: ["U2"] }
           ],
+          bringup_plan: {
+            total_steps: 4,
+            module_count: 1,
+            steps: [
+              {
+                step_id: "stage_bare_pcb", phase_index: 0, phase_tag: "阶段 0 · 焊前空板体检",
+                title: "拿到空板先测 30 秒，排除板厂微短路再动烙铁", gate_type: "manual",
+                component_refs: [], pad_ids: [], rail_names: ["USB_5V", "SYS_3V3"],
+                solder_order_tip: "未焊任何元件前先用蜂鸣档测一遍电源和地线，确认空板本身无短路。",
+                test_checks: [
+                  { id: "bare_visual", label: "肉眼检查空板丝印 1 脚圆点、二极管竖杠与焊盘无连桥" },
+                  { id: "bare_short", label: "空板断电测 USB_5V / SYS_3V3 对 GND 为 OL（无穷大）" }
+                ],
+                probe_hints: [], fail_tip: "空板电源对地就导通说明制板存在微短路，请勿继续焊接。"
+              },
+              {
+                step_id: "stage_power", phase_index: 1, phase_tag: "阶段 1 · DC-DC / LDO 电源系统",
+                title: "先焊并验证 USB 供电口与 3.3V 稳压电源（不通过绝不焊主控！）", gate_type: "power_verified",
+                component_refs: ["J1", "D1", "U1", "C1"], pad_ids: ["demo-pad-j1-1", "demo-pad-u1-1"], rail_names: ["USB_5V", "SYS_3V3"],
+                solder_order_tip: "先焊输入口、保护器件和稳压芯片，断电测阻值、限流上电测电压全部正常后再焊 MCU。",
+                test_checks: [
+                  { id: "pwr_solder", label: "仅焊 J1、D1、U1、C1（先不焊 ESP32-S3 主控）" },
+                  { id: "pwr_cold", label: "【断电测短路】USB_5V / SYS_3V3 对 GND 阻值 >50Ω 或 OL" },
+                  { id: "pwr_hot", label: "【通电查电压】实测 USB_5V ≈ 5.0V、SYS_3V3 ≈ 3.3V 且芯片不烫手" }
+                ],
+                probe_hints: [{ net_name: "SYS_3V3", label: "专用测试焊盘", pad_ids: ["demo-tp-SYS_3V3"], x: 560, y: 210 }],
+                fail_tip: "上电异常立即断电！重点查 U1 方向/连锡、D1 极性与 C1 极性。"
+              },
+              {
+                step_id: "stage_mcu", phase_index: 2, phase_tag: "阶段 2 · MCU 最小系统与烧录",
+                title: "焊接 ESP32-S3 主控与下载电路，确认能识别端口并烧录", gate_type: "manual_after_power",
+                component_refs: ["U2"], pad_ids: ["demo-pad-u2-1", "demo-pad-u2-2"], rail_names: ["SYS_3V3"],
+                solder_order_tip: "确认阶段 1 电源全部正常后再焊主控，焊完先断电复测 3.3V 对地阻值再通电。",
+                test_checks: [
+                  { id: "mcu_solder", label: "焊接 ESP32-S3（U2），核对天线伸出板边方向" },
+                  { id: "mcu_res", label: "【增量复测】断电复测 SYS_3V3 对 GND 仍 >50Ω（排除主控连锡）" },
+                  { id: "mcu_flash", label: "【烧录验证】插 USB 识别串口并烧录最小测试程序" }
+                ],
+                probe_hints: [], fail_tip: "焊完主控若 3.3V 短路或掉压，直接检查刚焊的 U2 引脚连锡。"
+              },
+              {
+                step_id: "stage_final_soak", phase_index: 4, phase_tag: "阶段 4 · 整板联合验证与收尾",
+                title: "全部模块就位后复查整机电流、温升与长稳运行", gate_type: "manual_after_power",
+                component_refs: [], pad_ids: [], rail_names: ["USB_5V", "SYS_3V3"],
+                solder_order_tip: "清洗残留助焊剂后连续运行 5–10 分钟，确认无重启、无异常发烫。",
+                test_checks: [
+                  { id: "soak_wash", label: "清理残留助焊剂并吹干，复核满载电压与温升平稳" }
+                ],
+                probe_hints: [], fail_tip: "合体后掉压重点查供电电流裕量与输出滤波电容。"
+              }
+            ]
+          },
           unresolved: [],
           soldering_watchlist: buildDemoWatchlist()
         };
@@ -1130,9 +1249,13 @@
             }
           }
         }
+        var powerAllVerified = domains.length > 0 && safe && domains.every(function (d) { return d.status === "ruled_out"; });
+        var powerAnyFault = domains.some(function (d) { return d.status === "confirmed" || d.status === "suspect"; });
         return {
           board_name: "ESP32-S3_开源扩展板_演示",
           power_safe_to_energize: safe,
+          power_stage_verified: powerAllVerified,
+          power_stage_status: powerAnyFault ? "blocked_fault" : (powerAllVerified ? "passed" : (safe ? "ready_for_voltage" : "blocked_short_check")),
           safety_gate_reason: gateReason,
           completed_stages: completedStages || [],
           fault_domains: domains,
@@ -1429,6 +1552,7 @@
         if (!plan) {
           byId("dft-hero-summary").textContent = "请先点击右上角「重新检查当前板子」。";
           byId("dft-stat-strip").classList.add("hidden");
+          byId("dft-l1-nudge").classList.add("hidden");
           byId("dft-next-nudge").classList.add("hidden");
           byId("btn-apply").disabled = true;
           updateStepper();
@@ -1444,6 +1568,9 @@
         byId("stat-reuse-num").textContent = String(reuseCount);
         byId("stat-skip-num").textContent = String(refusedCount);
         byId("dft-next-nudge").classList.toggle("hidden", !(writeCount === 0 && reuseCount > 0));
+        var l1Chk = document.querySelector('.lvl-chk[value="L1"]');
+        var showL1Nudge = (writeCount === 0 && reuseCount === 0 && refusedCount > 0 && l1Chk && !l1Chk.checked);
+        byId("dft-l1-nudge").classList.toggle("hidden", !showL1Nudge);
 
         if (writeCount > 0) {
           byId("dft-hero-summary").textContent =
@@ -1459,7 +1586,7 @@
         } else {
           byId("dft-hero-summary").textContent =
             refusedCount > 0
-              ? ("这块板子选中的 " + refusedCount + " 条线周围都铺满铜或太挤了，为避免引发设计报错，插件已全部安全跳过。你可以展开下方「高级选项」勾选“直接戳现有普通大焊盘”来找现有焊盘。")
+              ? ("这块板子选中的 " + refusedCount + " 条电源/地线周围都已铺满铜皮或太挤，为避免引发设计报错（DRC），插件已自动跳过新加测点。点下方蓝色按钮即可一键找板子上现成好戳的大焊盘（不用改板）。")
               : "没有自动筛选到电源线。你可以在「高级选项」里点“检查整块板子的全部线路”，或切到「② 板子回来了」手动添加电源线。";
         }
 
@@ -1741,6 +1868,9 @@
         renderAddNetSelect();
 
         if (!spec) return;
+        var stageOrderCard = byId("stage-order-card");
+        renderBringupRoadmap();
+
         (spec.stages || []).forEach(function (st) {
           var lbl = mk("label", "stage-pill");
           var chk = document.createElement("input");
@@ -2008,6 +2138,141 @@
         return merged;
       }
 
+      function renderBringupRoadmap() {
+        var card = byId("stage-order-card");
+        var grid = byId("stage-order-grid");
+        clearEl(grid);
+        var spec = state.spec;
+        var plan = spec && spec.bringup_plan;
+        var steps = (plan && Array.isArray(plan.steps)) ? plan.steps : [];
+        if (!steps.length) {
+          card.classList.add("hidden");
+          return;
+        }
+        card.classList.remove("hidden");
+        var b = state.bringup;
+        var pwrVerified = !!(b && b.power_stage_verified);
+        var pwrStatus = (b && b.power_stage_status) || "blocked_short_check";
+        var pwrFault = pwrStatus === "blocked_fault";
+
+        var doneSteps = 0;
+        steps.forEach(function (st) {
+          var checks = Array.isArray(st.test_checks) ? st.test_checks : [];
+          var allChecked = checks.length > 0 && checks.every(function (c) { return !!state.roadmapChecks[st.step_id + ":" + c.id]; });
+          if (st.gate_type === "power_verified") {
+            if (pwrVerified) doneSteps += 1;
+          } else if (allChecked) {
+            doneSteps += 1;
+          }
+        });
+        var badge = byId("roadmap-badge");
+        badge.className = "badge " + (pwrFault ? "b-err" : (doneSteps >= steps.length ? "b-ok" : "b-info"));
+        badge.textContent = pwrFault
+          ? "阶段 1 电源异常 · 请先修电源"
+          : ("已完成 " + doneSteps + "/" + steps.length + " 个阶段（含 " + (plan.module_count || 0) + " 个功能模块）");
+        byId("btn-toggle-roadmap").textContent = state.roadmapCollapsed ? "展开路线图" : "收起路线图";
+        grid.classList.toggle("hidden", state.roadmapCollapsed);
+
+        steps.forEach(function (st) {
+          var checks = Array.isArray(st.test_checks) ? st.test_checks : [];
+          var checkedCount = checks.filter(function (c) { return !!state.roadmapChecks[st.step_id + ":" + c.id]; }).length;
+          var isManualDone = checks.length > 0 && checkedCount >= checks.length;
+          var isPowerStep = st.gate_type === "power_verified";
+          var isAfterPower = st.gate_type === "manual_after_power";
+          var isLocked = isAfterPower && !pwrVerified;
+          var isDone = isPowerStep ? pwrVerified : (!isLocked && isManualDone);
+
+          var box = mk("details", "roadmap-step" +
+            (isPowerStep && pwrFault ? " is-alert" : (isDone ? " is-done" : (isLocked ? " is-locked" : " is-active"))));
+          box.open = isPowerStep || (!isLocked && !isDone);
+          var top = mk("summary", "roadmap-top");
+          top.style.cursor = "pointer";
+          top.style.listStyle = "none";
+          var left = mk("div", "row");
+          left.appendChild(mk("span", "badge " + (isPowerStep && pwrFault ? "b-err" : (isDone ? "b-ok" : (isLocked ? "b-warn" : "b-info"))), st.phase_tag));
+          left.appendChild(mk("span", "roadmap-title", st.title));
+          top.appendChild(left);
+
+          var rightBadgeText = isPowerStep
+            ? (pwrFault ? "❌ 电源异常，先别焊后续模块" : (pwrVerified ? "✅ 电源实测过关，已解锁后续阶段" : (pwrStatus === "ready_for_voltage" ? "⏳ 断电通过，请通电测电压" : "🔒 先在下方做断电测短路")))
+            : (isLocked ? "🔒 建议先完成阶段 1 电源验收再焊本批" : (isDone ? "✅ 本阶段已过关" : ("进行中 " + checkedCount + "/" + checks.length)));
+          top.appendChild(mk("span", "badge " + (isDone ? "b-ok" : (isPowerStep && pwrFault ? "b-err" : (isLocked ? "b-warn" : "b-info"))), rightBadgeText));
+          box.appendChild(top);
+
+          if (st.component_refs && st.component_refs.length) {
+            box.appendChild(mk("div", "roadmap-refs", "本批建议焊接器件（" + st.component_refs.length + " 颗）：" + st.component_refs.join("、")));
+          }
+          if (st.solder_order_tip) {
+            box.appendChild(mk("p", "note", st.solder_order_tip));
+          }
+          if (isLocked) {
+            box.appendChild(mk("div", "roadmap-lock-tip", "⚠️ 防连环烧板提醒：阶段 1 电源尚未实测通过（请先在下方测完所有电源线的断电电阻和通电电压），建议电源确认正常后再焊这一批元件！"));
+          }
+
+          var chkBox = mk("div", "roadmap-checks");
+          checks.forEach(function (c) {
+            var key = st.step_id + ":" + c.id;
+            var lbl = mk("label", "roadmap-check-item");
+            var inp = document.createElement("input");
+            inp.type = "checkbox";
+            inp.checked = isPowerStep && c.id === "pwr_cold_short" && b && b.power_safe_to_energize
+              ? true
+              : (isPowerStep && c.id === "pwr_hot_volt" && pwrVerified ? true : !!state.roadmapChecks[key]);
+            inp.addEventListener("change", function () {
+              state.roadmapChecks[key] = inp.checked;
+              renderBringupRoadmap();
+            });
+            lbl.appendChild(inp);
+            lbl.appendChild(mk("span", "", c.label));
+            chkBox.appendChild(lbl);
+          });
+          box.appendChild(chkBox);
+
+          var actRow = mk("div", "roadmap-actions");
+          if (st.pad_ids && st.pad_ids.length) {
+            var btnBatch = mk("button", "btn btn-primary btn-sm", "🔦 画布一键亮出本批 " + st.component_refs.length + " 颗元件");
+            btnBatch.type = "button";
+            btnBatch.addEventListener("click", async function () {
+              var lblStr = st.phase_tag + "（" + st.component_refs.slice(0, 5).join("、") + (st.component_refs.length > 5 ? " 等" : "") + "）";
+              var res = await callHost("locate", { primitiveIds: st.pad_ids, label: lblStr });
+              setStatus(res.message || ("已在画布高亮 " + lblStr), "ok");
+            });
+            actRow.appendChild(btnBatch);
+          }
+          (st.probe_hints || []).forEach(function (ph) {
+            if (!ph || !ph.net_name) return;
+            var bPh = mk("button", "btn btn-sm", "📍 亮出测点 " + ph.net_name);
+            bPh.type = "button";
+            bPh.addEventListener("click", async function () {
+              var res = await callHost("locate", {
+                primitiveIds: ph.pad_ids || [],
+                netName: ph.net_name,
+                label: ph.net_name + (ph.label ? (" · " + ph.label) : ""),
+                x: ph.x,
+                y: ph.y
+              });
+              setStatus(res.message || ("已定位测试点 " + ph.net_name), "ok");
+            });
+            actRow.appendChild(bPh);
+          });
+          if (isPowerStep && !pwrVerified) {
+            var bJump = mk("button", "btn btn-accent btn-sm", "⬇️ 去下方实测电源电阻/电压");
+            bJump.type = "button";
+            bJump.addEventListener("click", function () {
+              var el = byId("rec-box");
+              if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
+            actRow.appendChild(bJump);
+          }
+          if (actRow.childNodes.length) box.appendChild(actRow);
+
+          if (st.fail_tip) {
+            box.appendChild(mk("div", "roadmap-fail", "🩺 本阶段翻车先查：" + st.fail_tip));
+          }
+          grid.appendChild(box);
+        });
+      }
+
       function renderBringup(b) {
         state.bringup = b;
         var banner = byId("power-gate-banner");
@@ -2186,6 +2451,7 @@
         }
         updateObsGuard();
         updateStepper();
+        renderBringupRoadmap();
       }
 
       async function recomputeBringup() {
@@ -2216,6 +2482,7 @@
         state.bringup = null;
         state.watchlist = [];
         state.checkedWatchRefs = Object.create(null);
+        state.roadmapChecks = Object.create(null);
         state.observations = [];
         state.completedStages = [];
         state.powerOffConfirmed = false;
@@ -2379,6 +2646,10 @@
         state.watchlistCollapsed = !state.watchlistCollapsed;
         renderWatchlist();
       });
+      byId("btn-toggle-roadmap").addEventListener("click", function () {
+        state.roadmapCollapsed = !state.roadmapCollapsed;
+        renderBringupRoadmap();
+      });
 
       byId("chk-power-off").addEventListener("change", function (e) {
         state.powerOffConfirmed = !!e.target.checked;
@@ -2396,6 +2667,12 @@
         document.querySelectorAll(".lvl-chk").forEach(function (c) { c.checked = true; });
         byId("chk-prefer-reuse").checked = true;
         byId("chk-only-power").checked = false;
+        doReplan();
+      });
+      byId("btn-enable-l1").addEventListener("click", function () {
+        var l1 = document.querySelector('.lvl-chk[value="L1"]');
+        if (l1) l1.checked = true;
+        byId("chk-prefer-reuse").checked = true;
         doReplan();
       });
 

@@ -408,6 +408,12 @@ const railExpect = [
   ['VBUS_DETECT', 'other', null],
   ['VIN_SENSE', 'other', null],
   ['P3V3', 'output', 3.3],
+  ['BAT', 'input', null],
+  ['SYS', 'output', null],
+  ['V24_IN', 'input', 24],
+  ['V24_F', 'output', 24],
+  ['VISO', 'output', null],
+  ['ETH_1V2', 'output', 1.2],
   ['USB_DP', 'other', null],
   ['GND_DETECT', 'other', null],
 ];
@@ -549,9 +555,26 @@ const dG1 = stGuard.fault_domains.find(d => d.net_name === badSpec.rails[1].net_
 if (stGuard.power_safe_to_energize !== false || dG0.status !== 'confirmed' || dG0.nominal_voltage_v !== null) process.exit(45);
 if (dG1.measured_ohm !== null) process.exit(46);
 
-// 7. Offline HTML CSP + Watchlist
+// 7. Offline HTML CSP + Watchlist + Staged Modular Bring-up Plan
+if (!spec.bringup_plan || !Array.isArray(spec.bringup_plan.steps)) { console.error('MISSING_BRINGUP_PLAN'); process.exit(55); }
+const stepIds = spec.bringup_plan.steps.map(s => s.step_id);
+if (!stepIds.includes('stage_bare_pcb') || !stepIds.includes('stage_power') || !stepIds.includes('stage_mcu') || !stepIds.includes('stage_final_soak')) {
+  console.error('MISSING_CORE_STAGES', stepIds); process.exit(56);
+}
+if (stLow.power_stage_verified !== false || stLow.power_stage_status !== 'blocked_fault') {
+  console.error('POWER_STAGE_GATE_FAIL', stLow.power_stage_verified, stLow.power_stage_status); process.exit(57);
+}
+const stAllOk = eng.evaluateBringup(board, spec, allResOk.concat([
+  {kind: 'voltage', net_name: 'USB_5V', value: 5.0, unit: 'V'},
+  {kind: 'voltage', net_name: 'SYS_3V3', value: 3.3, unit: 'V'},
+  {kind: 'voltage', net_name: 'VIN_12V', value: 12.0, unit: 'V'},
+  {kind: 'voltage', net_name: '5V0', value: 5.0, unit: 'V'},
+]));
+if (stAllOk.power_stage_verified !== true || stAllOk.power_stage_status !== 'passed') {
+  console.error('POWER_STAGE_PASS_FAIL', stAllOk.power_stage_verified, stAllOk.power_stage_status); process.exit(58);
+}
 const html = eng.buildOfflineWorkbenchHtml(board, spec, stLow);
-if (!html.includes("connect-src 'none'") || !html.includes('AMS1117-3.3') || /https?:\/\//i.test(html)) process.exit(47);
+if (!html.includes("connect-src 'none'") || !html.includes('AMS1117-3.3') || !html.includes('分阶段模块化焊接与测试清单') || /https?:\/\//i.test(html)) process.exit(47);
 
 // 8. RPC undoLastApply guard & locate label
 (async () => {
